@@ -417,7 +417,7 @@ impl Router {
             self.focus_joined = true;
             self.fresh_join = false;
             self.claim = holder;
-            self.become_holder(epoch, self.local_cursor.clone());
+            self.become_holder_from_local_click(epoch, self.local_cursor.clone());
         } else {
             self.adopt_claim(epoch, holder);
         }

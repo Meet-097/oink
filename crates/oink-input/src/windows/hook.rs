@@ -132,6 +132,7 @@ pub(crate) enum Command {
     ),
     CancelTouchpad(mpsc::SyncSender<()>),
     Contacts(oink_foundation::contacts::Frame, mpsc::SyncSender<bool>),
+    RetireSwallowedModifiers(u8),
     Stop,
 }
 
@@ -434,6 +435,10 @@ pub(crate) fn reconcile_passed_modifiers(candidates: u8) -> u8 {
     modifier_reconcile::at_boundary(candidates)
 }
 
+pub(crate) fn retire_swallowed_modifiers_here(mask: u8) -> bool {
+    modifier_reconcile::retire_swallowed(mask)
+}
+
 pub(crate) fn on_hook_thread() -> bool {
     IS_HOOK_THREAD.with(Cell::get)
 }
@@ -594,6 +599,9 @@ impl HookHandle {
 
     pub(crate) fn set_relative_capture(&self, enabled: bool) -> Result<(), InputError> {
         self.post(Command::RelativeCapture(enabled))
+    }
+    pub(crate) fn retire_swallowed_modifiers(&self, mask: u8) -> Result<(), InputError> {
+        self.post(Command::RetireSwallowedModifiers(mask))
     }
     pub(crate) fn spawn(handler: EventHandler) -> Result<Self, InputError> {
         Self::spawn_inner(handler, None)
@@ -1017,6 +1025,9 @@ fn process_commands() {
         match cmd {
             Some(Command::Contacts(frame, reply)) => {
                 let _ = reply.send(contacts_here(&frame));
+            }
+            Some(Command::RetireSwallowedModifiers(mask)) => {
+                let _ = modifier_reconcile::retire_swallowed(mask);
             }
             Some(Command::Touchpad(pixels, dpi, phase, reply)) => {
                 let remaining = touchpad_here(pixels, dpi, phase).unwrap_or((1.0, 1.0));

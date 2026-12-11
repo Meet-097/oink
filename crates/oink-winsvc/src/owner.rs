@@ -13,6 +13,7 @@ use std::{
     time::{Duration, Instant},
 };
 pub const CAPACITY: usize = 64;
+pub(crate) const PIPE_IO_TIMEOUT: Duration = Duration::from_millis(500);
 pub type Wake = Arc<dyn Fn() + Send + Sync>;
 pub trait Transport: Send + 'static {
     fn now(&self) -> Instant {
@@ -229,7 +230,7 @@ fn run<T: Transport>(mut transport: T, shared: &Shared) {
                     flights[lane] = Some(Flight {
                         id,
                         work: Some(work),
-                        deadline: Some(transport.now() + Duration::from_millis(150)),
+                        deadline: Some(transport.now() + PIPE_IO_TIMEOUT),
                         writing: !written,
                     })
                 }
@@ -248,7 +249,7 @@ fn run<T: Transport>(mut transport: T, shared: &Shared) {
                         *slot = None;
                     } else if let Some(flight) = flights.iter_mut().flatten().find(|f| f.id == id && f.writing) {
                         flight.writing = false;
-                        flight.deadline = Some(transport.now() + Duration::from_millis(150));
+                        flight.deadline = Some(transport.now() + PIPE_IO_TIMEOUT);
                     } else {
                         error = Some(io::ErrorKind::InvalidData);
                         break;

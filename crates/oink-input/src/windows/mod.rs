@@ -184,6 +184,28 @@ impl InputBackend for WinInput {
         hook::reconcile_passed_modifiers(candidates)
     }
 
+    fn retire_swallowed_modifiers(&self, mask: u8) {
+        if mask == 0 {
+            return;
+        }
+        if hook::on_hook_thread() {
+            if hook::retire_swallowed_modifiers_here(mask) {
+                return;
+            }
+            if let Ok(g) = self.hook.try_lock()
+                && let Some(hook) = g.as_ref()
+            {
+                let _ = hook.retire_swallowed_modifiers(mask);
+            }
+            return;
+        }
+        if let Ok(g) = self.hook.lock()
+            && let Some(hook) = g.as_ref()
+        {
+            let _ = hook.retire_swallowed_modifiers(mask);
+        }
+    }
+
     fn set_quicker_compat(&self, enabled: bool) {
         crate::quicker_compat::set_enabled(enabled);
     }

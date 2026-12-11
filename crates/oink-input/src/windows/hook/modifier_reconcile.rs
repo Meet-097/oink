@@ -155,6 +155,40 @@ fn retire(requested: u8, system_down: Option<u8>) -> u8 {
     released
 }
 
+pub(super) fn retire_swallowed(mask: u8) -> bool {
+    if mask == 0 {
+        return true;
+    }
+    if !on_hook_thread() || KEYBOARD_DEPTH.get() != 0 {
+        return false;
+    }
+    with_state(|st| {
+        if KEYBOARD_DEPTH.get() != 0 || !st.continuity.available() {
+            return;
+        }
+        let mut retired = 0u8;
+        for index in 0..8u16 {
+            let bit = 1u8 << index;
+            if mask & bit == 0 {
+                continue;
+            }
+            let code = KeyCode::keyboard(0xe0 + index);
+            if st.keys.get(&code.0) == Some(&true) {
+                st.keys.remove(&code.0);
+                st.key_outputs.remove(&code.0);
+                external::retire_physical_modifier(VKS[index as usize] as usize);
+                st.continuity.observe(&InputEvent::Key { code, pressed: false });
+                retired |= bit;
+            }
+        }
+        if retired != 0 {
+            st.passed_modifiers.invalidate(retired);
+            INVALIDATED.update(|m| m | retired);
+        }
+    })
+    .is_some()
+}
+
 #[cfg(all(test, debug_assertions))]
 pub(super) fn with_sample_for_test(requested: u8, sample: Option<u8>) -> u8 {
     retire(requested, sample)

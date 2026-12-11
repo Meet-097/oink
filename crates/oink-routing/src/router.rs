@@ -553,6 +553,7 @@ pub struct Router {
     pause_all_consumed: HashSet<KeyCode>,
     volume_exit: Option<Arc<dyn Fn() -> Option<crate::input::VolumeRoute> + Send + Sync>>,
     modifier_release_probe: Option<Arc<dyn Fn(u8) -> u8 + Send + Sync>>,
+    swallowed_modifier_retire: Option<Arc<dyn Fn(u8) + Send + Sync>>,
     volume_press_id: u64,
     volume_keep_local: Option<Arc<dyn Fn() -> bool + Send + Sync>>,
     volume_notifications:
@@ -699,6 +700,7 @@ impl Router {
             pause_all_consumed: HashSet::new(),
             volume_exit: None,
             modifier_release_probe: None,
+            swallowed_modifier_retire: None,
             volume_press_id: 0,
             volume_keep_local: None,
             volume_notifications: None,
@@ -948,6 +950,12 @@ impl Router {
     /// Returns released HID E0..E7 bits after retiring their native source holds.
     pub fn set_modifier_release_probe(&mut self, probe: Arc<dyn Fn(u8) -> u8 + Send + Sync>) {
         self.modifier_release_probe = Some(probe);
+    }
+
+    /// Capture-owner boundary cleanup for swallowed remote modifiers released on
+    /// departure, retiring stale native repeat state when an UP was missed.
+    pub fn set_swallowed_modifier_retire(&mut self, retire: Arc<dyn Fn(u8) + Send + Sync>) {
+        self.swallowed_modifier_retire = Some(retire);
     }
 
     pub fn set_volume_exit_probe(&mut self, probe: Arc<dyn Fn() -> Option<crate::input::VolumeRoute> + Send + Sync>) {
@@ -3991,6 +3999,14 @@ impl Router {
     }
 
     fn become_holder(&mut self, epoch: u64, at: Option<ScreenPos>) {
+        self.become_holder_inner(epoch, at, false);
+    }
+
+    pub(super) fn become_holder_from_local_click(&mut self, epoch: u64, at: Option<ScreenPos>) {
+        self.become_holder_inner(epoch, at, true);
+    }
+
+    fn become_holder_inner(&mut self, epoch: u64, at: Option<ScreenPos>, carry_swallowed_to_local: bool) {
         if self.holder != self.me() && !self.keyboard_local() {
             self.cancel_caps();
         }
@@ -4030,7 +4046,7 @@ impl Router {
         if was_gap {
             self.gap_resume_modifiers();
         } else {
-            self.retarget_modifiers();
+            self.retarget_modifiers_inner(carry_swallowed_to_local);
         }
         self.push_focus_status();
         self.restore_owner_pointer_lock();
@@ -4104,6 +4120,10 @@ impl Router {
     }
 
     fn retarget_modifiers(&mut self) {
+        self.retarget_modifiers_inner(false);
+    }
+
+    fn retarget_modifiers_inner(&mut self, carry_swallowed_to_local: bool) {
         if self.keyboard_local() {
             return;
         }
@@ -4122,7 +4142,13 @@ impl Router {
             .filter(|k| self.source_sync_modifier(**k))
             .copied()
             .collect();
+        let active_dropped_key = self
+            .keys
+            .iter()
+            .any(|(k, ts)| !self.source_sync_modifier(*k) && ts.contains(&Target::Dropped));
         let mut menu_key = false;
+        let mut retired_swallowed_mask = 0u8;
+        let mut lock_escape_dirty = false;
         for code in mods {
             if code == KeyCode::APPLE_FN {
                 // Fn's native Globe actions remain best-effort and may still run
@@ -4146,6 +4172,49 @@ impl Router {
                 if holder == me {
                     continue;
                 }
+            } else {
+                // Always release departed remote peers on focus crossing so a
+                // missed UP never leaves Ctrl/Alt/Shift/Win stuck down there.
+                let old = self.keys.remove(&code).unwrap_or_default();
+                let (keep, depart_remotes): (Vec<_>, Vec<_>) = old.into_iter().partition(|t| match *t {
+                    Target::Remote(d) => d == holder,
+                    Target::Local | Target::LocalInjected | Target::Dropped => true,
+                });
+                if !depart_remotes.is_empty() {
+                    if opens_menu(code) {
+                        for t in &depart_remotes {
+                            if let Target::Remote(d) = *t {
+                                self.send_menu_mask(d);
+                            }
+                        }
+                    }
+                    self.release_local_key(code, depart_remotes);
+                    if keep.is_empty() {
+                        if active_dropped_key {
+                            // An active global hotkey or dropped-key chord is still held across
+                            // focus handoff (e.g. Win+Shift+L): release the departed remote peer
+                            // immediately, and keep the modifier as Dropped without injecting locally.
+                            self.keys.insert(code, vec![Target::Dropped]);
+                            continue;
+                        }
+                        if !carry_swallowed_to_local {
+                            retired_swallowed_mask |= 1 << (code.usage() - 0xe0);
+                            if self.is_lock_escape_modifier(code) && self.lock_escape_keys.contains(&code) {
+                                // Preserve active lock_escape key hold while crossing without
+                                // keeping the departed remote pressed or injecting locally.
+                                continue;
+                            }
+                            self.physical_keys.remove(&code);
+                            self.lock_escape_keys.remove(&code);
+                            self.pause_all_consumed.remove(&code);
+                            self.keyboard.retire_modifier(code);
+                            self.gap_input.modifiers.remove(&(me, code));
+                            lock_escape_dirty = true;
+                            continue;
+                        }
+                    }
+                }
+                self.keys.insert(code, keep);
             }
             let ts = self.keys.get(&code).cloned().unwrap_or_default();
             let (device, os) = if holder == me {
@@ -4180,6 +4249,14 @@ impl Router {
             } else {
                 self.send_menu_mask(holder);
             }
+        }
+        if lock_escape_dirty {
+            self.publish_lock_escape();
+        }
+        if retired_swallowed_mask != 0
+            && let Some(retire) = &self.swallowed_modifier_retire
+        {
+            retire(retired_swallowed_mask);
         }
     }
 

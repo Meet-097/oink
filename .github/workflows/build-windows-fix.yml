@@ -1,0 +1,108 @@
+name: Build Windows Fix
+
+on:
+  push:
+    branches: [fix/stuck-modifier-and-pipe-timeout]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: build-windows-fix-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  CARGO_TERM_COLOR: always
+  CARGO_INCREMENTAL: '0'
+  CARGO_BUILD_TARGET: x86_64-pc-windows-msvc
+  CARGO_BUILD_JOBS: '4'
+  RUST_TEST_THREADS: '4'
+  CMAKE_POLICY_VERSION_MINIMUM: '3.5'
+  OINK_RELEASE_VERSION: '0.3.7'
+  OINK_RELEASE_BUILD: '307006'
+  RELEASE_BUILD: '307006'
+
+jobs:
+  build-windows:
+    runs-on: windows-2022
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: dtolnay/rust-toolchain@e2a55d2ffb04f378e9626c28d38b36d230d1e12f
+        with:
+          toolchain: '1.99.0'
+          components: clippy, rustfmt
+          targets: x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@6323deb102c322ba6fcbdcafc7e3dddab59af2b6 # v2
+        with:
+          key: windows-fix-x86_64
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
+        with:
+          python-version: '3.14.6'
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.14.1'
+          cache: npm
+          cache-dependency-path: package-lock.json
+      - name: Check architecture and pin npm
+        shell: bash
+        run: |
+          test "$PROCESSOR_ARCHITECTURE" = AMD64
+          npm install --global npm@11.11.0
+      - name: Run unit tests and clippy on fixed crates
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc -p oink-routing -p oink-input -p oink-winsvc
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+          cargo clippy --locked --target x86_64-pc-windows-msvc -p oink-routing -p oink-input -p oink-winsvc --all-targets -- -D warnings
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Install npm dependencies
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          npm ci
+          if ($LASTEXITCODE) { exit $LASTEXITCODE }
+      - name: Build release binaries
+        shell: python
+        run: |
+          import json
+          import os
+          import subprocess
+          env = os.environ.copy()
+          flags = ['-C', 'link-arg=/PDBALTPATH:%_PDB%', '-C', 'target-feature=+crt-static']
+          env['CARGO_ENCODED_RUSTFLAGS'] = '\x1f'.join(flags)
+          env.pop('RUSTFLAGS', None)
+          config = json.dumps({
+              'productName': 'Oink',
+              'identifier': 'com.hachiwii.oink',
+              'version': '0.3.7',
+          })
+          subprocess.run([
+              'npm.cmd', 'run', '-w', 'apps/oink', 'tauri', '--',
+              'build', '--ci', '--no-bundle', '--no-sign',
+              '--target', 'x86_64-pc-windows-msvc',
+              '--features', 'custom-protocol',
+              '--config', config,
+              '--', '--locked', '-p', 'oink-ui', '-p', 'oink-winsvc',
+          ], check=True, env=env)
+      - name: Verify outputs and hashes
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $dir = 'target/x86_64-pc-windows-msvc/release'
+          foreach ($bin in @('oink.exe', 'oink-service.exe')) {
+            $path = Join-Path $dir $bin
+            if (!(Test-Path $path)) { throw "Missing $path" }
+            $item = Get-Item $path
+            $hash = (Get-FileHash $path -Algorithm SHA256).Hash
+            Write-Host "$bin -> $($item.Length) bytes -> SHA256 $hash"
+          }
+      - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
+        with:
+          name: oink-windows-x64-fix
+          path: |
+            target/x86_64-pc-windows-msvc/release/oink.exe
+            target/x86_64-pc-windows-msvc/release/oink-service.exe
+          if-no-files-found: error

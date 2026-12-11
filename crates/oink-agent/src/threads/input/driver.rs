@@ -214,6 +214,8 @@ impl Driver {
         native.set_quicker_compat(settings.quicker_compat);
         let modifier_backend = native.clone();
         router.set_modifier_release_probe(Arc::new(move |mask| modifier_backend.reconcile_passed_modifiers(mask)));
+        let retire_backend = native.clone();
+        router.set_swallowed_modifier_retire(Arc::new(move |mask| retire_backend.retire_swallowed_modifiers(mask)));
         router.set_local_feel(native.feel_profile());
         let trail = super::trail::Trail::new();
         trail.duration(settings.cursor_trail_duration_ms);

@@ -148,6 +148,11 @@ pub trait InputBackend: Send + Sync {
         0
     }
 
+    /// At a modifier-retarget boundary, retire swallowed remote modifiers whose
+    /// departed remote targets were released by the router, keeping native
+    /// key-repeat tracking aligned with router state.
+    fn retire_swallowed_modifiers(&self, _mask: u8) {}
+
     /// Ordered outside capture callbacks. Windows owns a dedicated foreground
     /// window until false; other platforms retain their native focus behavior.
     fn set_source_foreground(&self, _enabled: bool) {}

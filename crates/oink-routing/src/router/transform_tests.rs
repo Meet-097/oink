@@ -847,9 +847,142 @@ fn modifier_probe_does_not_run_on_ticks_or_for_swallowed_remote_presses() {
     physical(&mut source, KeyCode::LEFT_GUI, false);
     physical(&mut source, KeyCode::LEFT_GUI, true);
     source.set_modifier_release_probe(Arc::new(|_| panic!("swallowed DOWN is not async-observable")));
+    source.drain_outputs();
     source.holder = ME;
     source.retarget_modifiers();
-    assert!(source.keys.contains_key(&KeyCode::LEFT_GUI));
+    let out = source.drain_outputs();
+    assert!(out.iter().any(|o| matches!(
+        o,
+        Output::Send {
+            to: SOURCE,
+            msg: Message::Input(InputMsg::Key {
+                code: KeyCode::LEFT_GUI,
+                pressed: false,
+            }),
+            ..
+        }
+    )));
+    assert!(out.iter().any(|o| matches!(
+        o,
+        Output::Send {
+            to: SOURCE,
+            msg: Message::Input(InputMsg::Key {
+                code: KeyCode::MENU_MASK,
+                ..
+            }),
+            ..
+        }
+    )));
+    assert!(!out.iter().any(|o| matches!(
+        o,
+        Output::Inject(InjectEvent::Key {
+            code: KeyCode::LEFT_GUI,
+            ..
+        })
+    )));
+    assert!(!source.keys.contains_key(&KeyCode::LEFT_GUI));
+}
+
+#[test]
+fn swallowed_remote_ctrl_releases_departed_peer_and_retires_on_return_home() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let mut source = router(Os::Windows);
+    source.test_connect(SOURCE, 0);
+    let retired = Arc::new(AtomicU8::new(0));
+    let retired_cb = retired.clone();
+    source.set_swallowed_modifier_retire(Arc::new(move |mask| {
+        retired_cb.store(mask, Ordering::Release);
+    }));
+    source.holder = SOURCE;
+    let c = KeyCode::keyboard(6);
+    assert_eq!(physical(&mut source, KeyCode::LEFT_CTRL, true), Disposition::Swallow);
+    assert_eq!(physical(&mut source, c, true), Disposition::Swallow);
+    assert_eq!(physical(&mut source, c, false), Disposition::Swallow);
+    source.drain_outputs();
+
+    // Pointer returns home while LEFT_CTRL UP was missed: departed peer must be
+    // released immediately, no local injection emitted, and native hold retired.
+    source.holder = ME;
+    source.retarget_modifiers();
+    let out = source.drain_outputs();
+    assert!(out.iter().any(|o| matches!(
+        o,
+        Output::Send {
+            to: SOURCE,
+            msg: Message::Input(InputMsg::Key {
+                code: KeyCode::LEFT_CTRL,
+                pressed: false,
+            }),
+            ..
+        }
+    )));
+    assert!(!out.iter().any(|o| matches!(
+        o,
+        Output::Inject(InjectEvent::Key {
+            code: KeyCode::LEFT_CTRL,
+            ..
+        })
+    )));
+    assert!(!source.keys.contains_key(&KeyCode::LEFT_CTRL));
+    assert!(!source.physical_keys.contains(&KeyCode::LEFT_CTRL));
+    assert_eq!(retired.load(Ordering::Acquire), 1);
+    assert!(source.heartbeat_messages(SOURCE).iter().all(|m| !matches!(
+        m,
+        Message::Input(InputMsg::HeldSync { keys, .. }) if keys.contains(&KeyCode::LEFT_CTRL)
+    )));
+
+    // Returning to the peer sends no ghost Ctrl press, and a late UP passes harmlessly.
+    source.holder = SOURCE;
+    source.retarget_modifiers();
+    assert!(!source.drain_outputs().iter().any(|o| matches!(
+        o,
+        Output::Send {
+            msg: Message::Input(InputMsg::Key {
+                code: KeyCode::LEFT_CTRL,
+                ..
+            }),
+            ..
+        }
+    )));
+    assert_eq!(physical(&mut source, KeyCode::LEFT_CTRL, false), Disposition::Pass);
+}
+
+#[test]
+fn local_modifier_carried_to_remote_releases_remote_on_return_home_while_keeping_local() {
+    let mut source = router(Os::Windows);
+    source.test_connect(SOURCE, 0);
+    assert_eq!(physical(&mut source, KeyCode::LEFT_CTRL, true), Disposition::Pass);
+    source.holder = SOURCE;
+    source.retarget_modifiers();
+    source.drain_outputs();
+
+    // Even when async probe cannot confirm release (returns 0), returning home
+    // still releases the departed remote peer while keeping the local press intact.
+    source.set_modifier_release_probe(Arc::new(|_| 0));
+    source.holder = ME;
+    source.retarget_modifiers();
+    let out = source.drain_outputs();
+    assert!(out.iter().any(|o| matches!(
+        o,
+        Output::Send {
+            to: SOURCE,
+            msg: Message::Input(InputMsg::Key {
+                code: KeyCode::LEFT_CTRL,
+                pressed: false,
+            }),
+            ..
+        }
+    )));
+    assert!(!out.iter().any(|o| matches!(
+        o,
+        Output::Inject(InjectEvent::Key {
+            code: KeyCode::LEFT_CTRL,
+            ..
+        })
+    )));
+    assert_eq!(source.keys.get(&KeyCode::LEFT_CTRL), Some(&vec![Target::Local]));
+    assert_eq!(physical(&mut source, KeyCode::LEFT_CTRL, false), Disposition::Pass);
+    assert!(source.keys.is_empty());
 }
 
 #[test]

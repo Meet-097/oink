@@ -679,7 +679,27 @@ impl Node {
     }
     pub(super) fn notification_status(&self, event: &StatusEvent) {
         let (kind, on) = match event {
-            StatusEvent::LocalGameMode(active) => (1, *active),
+            StatusEvent::LocalGameMode {
+                active,
+                origin: oink_routing::GameOrigin::Detected,
+            } => {
+                let dismiss = {
+                    let mut state = lock(&self.inner.notifications);
+                    if state.stopped {
+                        return;
+                    }
+                    state.game = *active;
+                    (!*active).then(|| state.game_id.take()).flatten()
+                };
+                if let Some(id) = dismiss {
+                    self.dismiss_notification_immediately(id);
+                }
+                return;
+            }
+            StatusEvent::LocalGameMode {
+                active,
+                origin: oink_routing::GameOrigin::Manual,
+            } => (1, *active),
             StatusEvent::LocalPointerLock(locked) => (3, *locked),
             StatusEvent::KeyboardDisabled(disabled) => (4, *disabled),
             StatusEvent::MouseDisabled(disabled) => (5, *disabled),
@@ -1081,7 +1101,10 @@ mod tests {
         let home = tempfile::tempdir().unwrap();
         let node = Node::prepare(options(home.path())).unwrap();
         for event in [
-            StatusEvent::LocalGameMode(true),
+            StatusEvent::LocalGameMode {
+                active: true,
+                origin: oink_routing::GameOrigin::Manual,
+            },
             StatusEvent::LocalPointerLock(true),
             StatusEvent::KeyboardDisabled(true),
             StatusEvent::MouseDisabled(true),
@@ -1091,7 +1114,10 @@ mod tests {
         assert_eq!(lock(&node.inner.notifications).origins.len(), 4);
         node.notify(request()).unwrap();
         node.notify(request()).unwrap();
-        node.notification_status(&StatusEvent::LocalGameMode(false));
+        node.notification_status(&StatusEvent::LocalGameMode {
+            active: false,
+            origin: oink_routing::GameOrigin::Manual,
+        });
         node.notification_status(&StatusEvent::LocalPointerLock(false));
         assert_eq!(lock(&node.inner.notifications).origins.len(), 6);
         node.notification_status(&StatusEvent::KeyboardDisabled(false));
@@ -1106,7 +1132,10 @@ mod tests {
             let node = Node::prepare(options(home.path())).unwrap();
             let event = |on| {
                 if game {
-                    StatusEvent::LocalGameMode(on)
+                    StatusEvent::LocalGameMode {
+                        active: on,
+                        origin: oink_routing::GameOrigin::Manual,
+                    }
                 } else {
                     StatusEvent::LocalPointerLock(on)
                 }
@@ -1139,9 +1168,23 @@ mod tests {
             game_notice_outputs(&node, &mut router);
             if auto {
                 router.set_pointer_captured(true);
-            } else {
-                router.set_game_mode(GameMode::On);
+                game_notice_outputs(&node, &mut router);
+                let count = lock(&node.inner.notifications).next;
+                assert_eq!(count, 0, "automatic detection must not raise a banner");
+                game_notice_focus_away(&mut router, peer);
+                game_notice_outputs(&node, &mut router);
+                assert_eq!(lock(&node.inner.notifications).next, count);
+                router.return_pointer_home();
+                assert_eq!(router.focus().holder, node.id());
+                assert!(router.game_mode().active);
+                game_notice_outputs(&node, &mut router);
+                assert_eq!(lock(&node.inner.notifications).next, count);
+                router.set_pointer_captured(false);
+                game_notice_outputs(&node, &mut router);
+                assert_eq!(lock(&node.inner.notifications).next, count);
+                continue;
             }
+            router.set_game_mode(GameMode::On);
             game_notice_outputs(&node, &mut router);
             let entry = lock(&node.inner.notifications).game_id.unwrap();
             let count = lock(&node.inner.notifications).next;
@@ -1178,17 +1221,34 @@ mod tests {
                 count,
                 "pointer return must not raise a game-entry banner"
             );
-            if auto {
-                router.set_pointer_captured(false);
-            } else {
-                router.toggle_game_mode();
-            }
+            router.toggle_game_mode();
             game_notice_outputs(&node, &mut router);
             let state = lock(&node.inner.notifications);
             assert_eq!(state.next, count + 1, "actual game exit still raises one banner");
             assert!(state.game_id.is_none());
             assert_eq!(state.pending.values().next().unwrap().level, NotificationLevel::Info);
         }
+    }
+
+    #[tokio::test]
+    async fn detected_game_edges_and_pause_resume_never_raise_banners() {
+        let home = tempfile::tempdir().unwrap();
+        let node = Node::prepare(options(home.path())).unwrap();
+        let (mut router, _peer) = game_notice_router(&node);
+        for captured in [true, false, true, false] {
+            router.set_pointer_captured(captured);
+            game_notice_outputs(&node, &mut router);
+        }
+        assert_eq!(lock(&node.inner.notifications).next, 0);
+        router.set_game_mode(oink_routing::GameMode::On);
+        game_notice_outputs(&node, &mut router);
+        let manual_count = lock(&node.inner.notifications).next;
+        assert_eq!(manual_count, 1);
+        router.set_paused(true);
+        game_notice_outputs(&node, &mut router);
+        router.set_paused(false);
+        game_notice_outputs(&node, &mut router);
+        assert_eq!(lock(&node.inner.notifications).next, manual_count);
     }
 
     #[tokio::test]
@@ -2170,14 +2230,20 @@ mod owner_tests {
         let release = *lock(&owner.inner.notifications).pending.keys().next().unwrap();
         assert!(lock(&owner.inner.notifications).pending[&release].action.is_none());
         owner.dismiss_notification(release);
-        owner.notification_status(&StatusEvent::LocalGameMode(true));
+        owner.notification_status(&StatusEvent::LocalGameMode {
+            active: true,
+            origin: oink_routing::GameOrigin::Manual,
+        });
         let id = lock(&owner.inner.notifications).game_id.unwrap();
         assert_only_owner(&requester, &owner, id, Undo::GameOff);
         assert_eq!(
             lock(&owner.inner.notifications).pending[&id].level,
             NotificationLevel::Info
         );
-        owner.notification_status(&StatusEvent::LocalGameMode(false));
+        owner.notification_status(&StatusEvent::LocalGameMode {
+            active: false,
+            origin: oink_routing::GameOrigin::Manual,
+        });
         {
             let state = lock(&owner.inner.notifications);
             assert_eq!(state.pending.len(), 1, "game exit replaces the entry notice");

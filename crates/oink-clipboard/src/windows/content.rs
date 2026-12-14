@@ -271,8 +271,27 @@ pub(super) fn capture(
     );
     let worker = Arc::new(super::worker::Worker::spawn_reader()?);
     let identity = current::Identity::new(count);
-    let files = match real_files(&data).map_err(|error| ClipboardError::ContentUnavailable(content::reason(&error)))? {
-        Some(files) => Some(files),
+    let cloud_root = super::cloud::root();
+    let files: Option<Arc<dyn content::namespace::Namespace>> = match hdrop_paths(&data) {
+        Some(roots)
+            if cloud_root
+                .as_deref()
+                .is_some_and(|cache_root| all_paths_in_cloud_cache(&roots, cache_root)) =>
+        {
+            strip_file_items_and_reps(&mut inventory);
+            None
+        }
+        Some(roots) => Some(
+            content::namespace::Local::clipboard(
+                roots
+                    .into_iter()
+                    .enumerate()
+                    .map(|(index, path)| (NodeId(index as u64 + 1), path))
+                    .collect(),
+            )
+            .map_err(|error| ClipboardError::ContentUnavailable(content::reason(&error)))?
+                as Arc<dyn content::namespace::Namespace>,
+        ),
         None => {
             for item in &mut inventory.items {
                 item.virtual_files = item.file.is_some();
@@ -323,7 +342,40 @@ pub(super) fn capture(
         content: Some(native),
     })
 }
-pub(super) fn real_files(data: &IDataObject) -> io::Result<Option<Arc<dyn content::namespace::Namespace>>> {
+fn normalize_windows_path(path: &Path) -> String {
+    let raw = path.to_string_lossy().replace('/', "\\");
+    let stripped = raw.strip_prefix(r"\\?\").unwrap_or(&raw);
+    stripped.trim_end_matches('\\').to_lowercase()
+}
+fn all_paths_in_cloud_cache(paths: &[std::path::PathBuf], cloud_root: &Path) -> bool {
+    if paths.is_empty() {
+        return false;
+    }
+    let root = normalize_windows_path(cloud_root);
+    if root.is_empty() {
+        return false;
+    }
+    paths.iter().all(|path| {
+        let normalized = normalize_windows_path(path);
+        normalized == root
+            || normalized
+                .strip_prefix(&root)
+                .is_some_and(|rest| rest.starts_with('\\'))
+    })
+}
+fn strip_file_items_and_reps(inventory: &mut Inventory) {
+    for item in &mut inventory.items {
+        item.file = None;
+        item.virtual_files = false;
+        item.representations.retain(|rep| {
+            !is_file(&rep.format)
+                && !matches!(&rep.format, NativeFormat::WindowsRegistered(n) if n.eq_ignore_ascii_case("Preferred DropEffect"))
+        });
+    }
+    inventory.items.retain(|item| !item.representations.is_empty());
+    inventory.roots.clear();
+}
+fn hdrop_paths(data: &IDataObject) -> Option<Vec<std::path::PathBuf>> {
     let cf = FORMATETC {
         cfFormat: 15,
         dwAspect: DVASPECT_CONTENT.0,
@@ -346,16 +398,7 @@ pub(super) fn real_files(data: &IDataObject) -> io::Result<Option<Arc<dyn conten
     }
     .map(|b| super::files::parse_hdrop(&b, super::ansi_to_string))
     .unwrap_or_default();
-    if roots.is_empty() {
-        return Ok(None);
-    }
-    Ok(Some(content::namespace::Local::clipboard(
-        roots
-            .into_iter()
-            .enumerate()
-            .map(|(index, path)| (NodeId(index as u64 + 1), path))
-            .collect(),
-    )?))
+    (!roots.is_empty()).then_some(roots)
 }
 pub(super) struct WindowsTranslator;
 impl Translator for WindowsTranslator {
@@ -808,6 +851,21 @@ mod tests {
                 ReleaseStgMedium(&mut restored);
             }
         });
+    }
+    #[test]
+    fn cloud_cache_hdrop_paths_are_detected_case_insensitively() {
+        let root = Path::new(r"C:\Users\Meet\AppData\Local\Oink\CloudFiles");
+        assert!(all_paths_in_cloud_cache(
+            &[std::path::PathBuf::from(
+                r"\\?\c:\users\meet\appdata\local\oink\cloudfiles\batch-1\image.png"
+            )],
+            root
+        ));
+        assert!(!all_paths_in_cloud_cache(
+            &[std::path::PathBuf::from(r"C:\Users\Meet\Desktop\image.png")],
+            root
+        ));
+        assert!(!all_paths_in_cloud_cache(&[], root));
     }
 }
 

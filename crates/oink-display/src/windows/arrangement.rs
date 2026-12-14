@@ -18,6 +18,7 @@ pub(super) struct Snapshot {
     pub(super) sources: BTreeMap<String, usize>,
 }
 
+#[cfg(test)]
 pub(super) fn source_index(path: &DISPLAYCONFIG_PATH_INFO) -> u32 {
     // SAFETY: both union representations contain the same initialized u32. With
     // virtual awareness the high 16 bits are sourceModeInfoIdx, not the full word.
@@ -26,6 +27,23 @@ pub(super) fn source_index(path: &DISPLAYCONFIG_PATH_INFO) -> u32 {
         value >> 16
     } else {
         value
+    }
+}
+
+pub(super) fn source_index_for(path: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> u32 {
+    // SAFETY: both union representations contain the same initialized u32.
+    let value = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
+    if path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
+        value >> 16
+    } else {
+        let legacy = value as usize;
+        let split = (value >> 16) as usize;
+        // Some Windows builds (e.g. build 26300) return the virtual-aware split layout without setting the flag.
+        if legacy >= mode_count && split < mode_count {
+            split as u32
+        } else {
+            value
+        }
     }
 }
 
@@ -135,7 +153,7 @@ fn from_parts(
         ArrangementError::Changed
     };
     let read_source = |path: &DISPLAYCONFIG_PATH_INFO| -> Result<_, DisplayError> {
-        let index = source_index(path) as usize;
+        let index = source_index_for(path, modes.len()) as usize;
         let mode = modes.get(index).ok_or_else(|| changed("source_index"))?;
         if mode.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
             || mode.id != path.sourceInfo.id
@@ -604,5 +622,44 @@ mod tests {
             ..Default::default()
         };
         assert_eq!(source_index(&path), 23);
+    }
+
+    #[test]
+    fn source_index_for_handles_split_layout_without_virtual_flag() {
+        let mut mode = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE,
+            id: 0,
+            ..Default::default()
+        };
+        mode.Anonymous.sourceMode = DISPLAYCONFIG_SOURCE_MODE {
+            width: 3840,
+            height: 2160,
+            ..Default::default()
+        };
+        let target_mode = DISPLAYCONFIG_MODE_INFO {
+            infoType: DISPLAYCONFIG_MODE_INFO_TYPE_TARGET,
+            id: 4357,
+            ..Default::default()
+        };
+        let path = DISPLAYCONFIG_PATH_INFO {
+            flags: 1,
+            sourceInfo: DISPLAYCONFIG_PATH_SOURCE_INFO {
+                id: 0,
+                Anonymous: DISPLAYCONFIG_PATH_SOURCE_INFO_0 {
+                    modeInfoIdx: (1 << 16) | 0xffff,
+                },
+                ..Default::default()
+            },
+            ..Default::default()
+        };
+        assert_eq!(source_index_for(&path, 4), 1);
+        let snap = from_parts(
+            vec![path],
+            vec![target_mode, mode],
+            vec![visible("disp", 0.0, true)],
+            vec!["disp".into()],
+        )
+        .unwrap();
+        assert_eq!(snap.sources["disp"], 1);
     }
 }

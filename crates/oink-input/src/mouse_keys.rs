@@ -49,6 +49,7 @@ const AVAILABLE: u32 = 2;
 const HOTKEY: u32 = 4;
 const INDICATOR: u32 = 0x20;
 const REPLACE_NUMBERS: u32 = 0x80;
+pub(crate) const REVERSED_REPLACE_NUMBERS_BUILD: u32 = 26300;
 // SPI ignores these transient button-selection / mouse-mode bits on SET.
 const TRANSIENT: u32 = 0xb300_0000;
 
@@ -58,12 +59,20 @@ impl Settings {
     pub fn enabled(self) -> bool {
         self.0[0] & ON != 0
     }
-    pub fn compensation(mut self) -> Self {
-        // Clearing REPLACENUMBERS makes NumLock ON type digits (physical and
-        // SendInput keypad input); NumLock OFF still invokes Windows Mouse Keys.
-        // MOUSEMODE is read-only: clearing it cannot disable that OFF behavior.
-        // Do not toggle NumLock or rewrite incoming keys to disguise this tradeoff.
-        self.0[0] = (self.0[0] | ON | AVAILABLE) & !(HOTKEY | INDICATOR | REPLACE_NUMBERS | TRANSIENT);
+    #[cfg(test)]
+    pub fn compensation(self) -> Self {
+        self.compensation_with_replace_numbers(false)
+    }
+    pub fn compensation_with_replace_numbers(mut self, set_replace_numbers: bool) -> Self {
+        // Clearing REPLACENUMBERS makes NumLock ON type digits before build 26300;
+        // on build 26300+, win32k's effective polarity reverses so setting
+        // REPLACENUMBERS preserves digit typing while keeping Mouse Keys ON.
+        let base = (self.0[0] | ON | AVAILABLE) & !(HOTKEY | INDICATOR | REPLACE_NUMBERS | TRANSIENT);
+        self.0[0] = if set_replace_numbers {
+            base | REPLACE_NUMBERS
+        } else {
+            base
+        };
         self
     }
     pub fn matches(self, other: Self) -> bool {
@@ -115,6 +124,9 @@ pub(crate) trait System {
     fn enable(&mut self, value: Settings) -> bool;
     fn present(&self) -> bool;
     fn real_mouse(&self) -> bool;
+    fn reverse_replace_numbers(&self) -> bool {
+        false
+    }
     fn save(&mut self, marker: Marker) -> bool;
     fn clear(&mut self);
     fn event(&mut self, action: Action, reason: Reason, before: bool, after: bool, success: bool);
@@ -135,7 +147,9 @@ impl Compensation {
         // lease. If it still matches, adopt the lease WITHOUT writing original
         // OFF: startup recovery must not reproduce the pause/exit cursor trap.
         if !marker.original.enabled()
-            && marker.applied.matches(marker.original.compensation())
+            && marker
+                .applied
+                .matches(marker.original.compensation_with_replace_numbers(system.reverse_replace_numbers()))
             && system.settings().is_some_and(|s| s.matches(marker.applied))
         {
             self.owned = Some(marker);
@@ -180,7 +194,7 @@ impl Compensation {
             }
             let marker = Marker {
                 original,
-                applied: original.compensation(),
+                applied: original.compensation_with_replace_numbers(system.reverse_replace_numbers()),
             };
             if !system.save(marker) {
                 return;
@@ -219,6 +233,7 @@ mod tests {
         settings: Settings,
         present: bool,
         real: bool,
+        reverse_replace_numbers: bool,
         marker: Option<Marker>,
         sets: Vec<Settings>,
         events: Vec<(Action, Reason)>,
@@ -230,6 +245,7 @@ mod tests {
                 settings: Settings([0x3e, 80, 3000, 10, 0, 0]),
                 present: false,
                 real: false,
+                reverse_replace_numbers: false,
                 marker: None,
                 sets: Vec::new(),
                 events: Vec::new(),
@@ -256,6 +272,9 @@ mod tests {
         }
         fn real_mouse(&self) -> bool {
             self.real
+        }
+        fn reverse_replace_numbers(&self) -> bool {
+            self.reverse_replace_numbers
         }
         fn save(&mut self, marker: Marker) -> bool {
             self.marker = Some(marker);
@@ -425,5 +444,26 @@ mod tests {
         assert_eq!(s.settings, original);
         assert!(!c.owned());
         assert!(s.marker.is_none());
+    }
+    #[test]
+    fn reversed_replace_numbers_build_sets_flag_on_enable_and_recovery() {
+        let mut s = Fake {
+            reverse_replace_numbers: true,
+            ..Default::default()
+        };
+        let original = s.settings;
+        let mut c = Compensation::default();
+        c.update(&mut s, true, Reason::Sharing);
+        let expected = original.compensation_with_replace_numbers(true);
+        assert_eq!(s.sets, vec![expected]);
+        assert_eq!(
+            s.settings.0[0] & (ON | AVAILABLE | HOTKEY | INDICATOR | REPLACE_NUMBERS),
+            ON | AVAILABLE | REPLACE_NUMBERS
+        );
+        let marker = s.marker.unwrap();
+        let mut recovered = Compensation::default();
+        recovered.recover(&mut s, marker);
+        assert!(recovered.owned());
+        assert!(s.marker.is_some());
     }
 }

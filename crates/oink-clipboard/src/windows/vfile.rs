@@ -92,6 +92,7 @@ struct Current {
     shared: Arc<Shared>,
     /// 其他表示形式（退出时写回用）。
     fixed: Vec<(u32, Vec<u8>)>,
+    prefetch: Option<Arc<super::content::target::ImagePrefetch>>,
 }
 
 /// 调用 `OleSetClipboard` 被占用时的重试间隔（毫秒）。
@@ -101,7 +102,7 @@ const RETRY_MS: [u64; 8] = [5, 10, 20, 30, 40, 50, 60, 80];
 pub(crate) fn set_clipboard(spec: Spec) -> Result<u64, ClipboardError> {
     let fixed = spec.fixed.clone();
     let (data, shared) = build(spec, true);
-    publish(data, shared, fixed, None)
+    publish(data, shared, fixed, None, None)
 }
 pub(crate) fn set_native(
     spec: Spec,
@@ -109,14 +110,30 @@ pub(crate) fn set_native(
     native: super::content::target::Target,
 ) -> Result<u64, ClipboardError> {
     let id = native.spec.inventory.id;
+    let launch = native.prepare_prefetch();
+    let prefetch = launch.as_ref().map(|l| l.handle());
     let (data, shared) = build_inner(spec, with_files, Some(native));
-    publish(data, shared, Vec::new(), Some(id))
+    match publish(data, shared, Vec::new(), Some(id), prefetch.clone()) {
+        Ok(count) => {
+            if let Some(launch) = launch {
+                launch.spawn();
+            }
+            Ok(count)
+        }
+        Err(error) => {
+            if let Some(prefetch) = prefetch {
+                prefetch.cancel();
+            }
+            Err(error)
+        }
+    }
 }
 fn publish(
     data: IDataObject,
     shared: Arc<Shared>,
     fixed: Vec<(u32, Vec<u8>)>,
     id: Option<crate::model::OfferId>,
+    prefetch: Option<Arc<super::content::target::ImagePrefetch>>,
 ) -> Result<u64, ClipboardError> {
     shared.publication.begin();
     let mut last = Ok(());
@@ -147,12 +164,16 @@ fn publish(
         );
     }
     CURRENT.with(|c| {
-        *c.borrow_mut() = Some(Current {
+        if let Some(prev) = c.borrow_mut().replace(Current {
             published_count,
             data,
             shared,
             fixed,
-        })
+            prefetch,
+        }) && let Some(p) = prev.prefetch
+        {
+            p.cancel();
+        }
     });
     super::worker::publication_changed(Some(published_count));
     Ok(published_count)
@@ -256,10 +277,14 @@ pub(crate) fn change_count() -> u64 {
 pub(crate) fn release_if_replaced() {
     CURRENT.with(|c| {
         let mut cur = c.borrow_mut();
-        if let Some(c) = cur.as_ref()
-            && !is_current(&c.data)
+        if let Some(current) = cur.as_ref()
+            && !is_current(&current.data)
         {
-            *cur = None;
+            if let Some(prev) = cur.take()
+                && let Some(p) = prev.prefetch
+            {
+                p.cancel();
+            }
             super::worker::publication_changed(None);
         }
     });
@@ -268,7 +293,11 @@ pub(crate) fn release_if_replaced() {
 /// 普通写入之前调用：剪贴板马上会被清空，数据对象由 OLE 释放；本线程的引用一并释放。
 pub(crate) fn forget() {
     super::worker::publication_changed(None);
-    CURRENT.with(|c| c.borrow_mut().take());
+    if let Some(prev) = CURRENT.with(|c| c.borrow_mut().take())
+        && let Some(p) = prev.prefetch
+    {
+        p.cancel();
+    }
 }
 
 /// 进程退出（剪贴板线程收到 `WM_CLOSE`）时调用，见模块文档。剪贴板上仍留有文件清单时调用
@@ -278,6 +307,9 @@ pub(crate) fn shutdown(cf_descriptor: u32, clear_and_write: impl FnOnce(&[(u32, 
     let Some(cur) = CURRENT.with(|c| c.borrow_mut().take()) else {
         return;
     };
+    if let Some(p) = cur.prefetch {
+        p.cancel();
+    }
     if !is_current(&cur.data) {
         return;
     }

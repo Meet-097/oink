@@ -152,6 +152,7 @@ struct Dial {
     requested: bool,
     // Keep readiness through close(), which removes the session before Lost.
     ready_link: Option<LinkId>,
+    redial_connecting: Option<SocketAddr>,
 }
 impl Dial {
     fn lost(&mut self, link: LinkId, now: Instant) {
@@ -815,6 +816,7 @@ impl Owner {
                 event.control_tx.set_wake(Arc::new(move || {
                     let _ = wake.send(Incoming::Writable(id));
                 }));
+                let armed_at = Instant::now();
                 self.sessions.insert(
                     id,
                     Link {
@@ -832,7 +834,8 @@ impl Owner {
                         tx: event.control_tx,
                         reader,
                         outbox: VecDeque::new(),
-                        deadline: Some(Instant::now() + admission::GREETING_TIMEOUT),
+                        deadline: Some(armed_at + admission::GREETING_TIMEOUT),
+                        deadline_armed_at: Some(armed_at),
                     },
                 );
                 if let Some(hello) = hello {
@@ -849,6 +852,21 @@ impl Owner {
                     .any(|session| session.peer_boot.device_id == peer)
                 {
                     return;
+                }
+                if let Some(address) = self
+                    .dials
+                    .get_mut(&peer)
+                    .and_then(|dial| dial.redial_connecting.take())
+                    && !self.sleeping
+                    && self.connecting.values().any(|c| c.device == peer)
+                {
+                    match self
+                        .links
+                        .dial(peer, vec![address], DialMode::DirectOnly, DialOrigin::Initial)
+                    {
+                        Ok(()) | Err(oink_network::link::DialRefused::AlreadyLinked) => {}
+                        Err(_) => self.fail_connecting(peer, dto::PairCode::Unreachable),
+                    }
                 }
                 let dial = self.dials.entry(peer).or_default();
                 dial.last_relayed = matches!(path, LinkPath::Relayed { .. });
@@ -1110,7 +1128,7 @@ impl Owner {
             let same = result.anchor()? == self.state.roster().anchor();
             let session = self.sessions.get_mut(&id).expect("link");
             session.peer = Some(result);
-            session.deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+            session.arm_deadline(ADMISSION_TIMEOUT);
             if let Some(address) = session.remote {
                 // An incoming manual lookup now uses a dedicated ephemeral
                 // source port. Reconnect to its advertised listener, while an
@@ -1133,9 +1151,27 @@ impl Owner {
                     return Err(v1::ErrorCode::AuthenticationFailed.into());
                 }
                 // A locally recorded removed member still needs the existing
-                // bounded revocation reply to leave its stale group. This lane
-                // never consumes its state or waits for membership to arrive.
-                self.sessions.get_mut(&id).expect("link").deadline = Some(Instant::now() + Duration::from_millis(200));
+                // bounded revocation reply to leave its stale group. When this
+                // side initiates outbound, also send our signed state so mutual
+                // offline removal can be proven instead of stalling in 200ms loops.
+                if self.sessions[&id].direction == Direction::Outbound {
+                    let hash = self.sessions[&id].peer.as_ref().expect("greeting").hash()?;
+                    let request = admission::request(
+                        &self.state,
+                        self.identity.id(),
+                        hash,
+                        self.links.links().ready_count() as u8,
+                    )?;
+                    let session = self.sessions.get_mut(&id).expect("link");
+                    session.sent = Some(self.state.clone());
+                    session.arm_deadline(Duration::from_millis(200));
+                    self.send(id, request)?;
+                } else {
+                    self.sessions
+                        .get_mut(&id)
+                        .expect("link")
+                        .arm_deadline(Duration::from_millis(200));
+                }
                 return Ok(());
             }
             self.finish_queries(peer.device_id);
@@ -1220,7 +1256,22 @@ impl Owner {
                             self.links.links().ready_count() as u8,
                         )?,
                     )?;
-                    self.sessions.get_mut(&id).unwrap().deadline = Some(Instant::now() + Duration::from_millis(200));
+                    let mutual = self.state.roster().members().count() == 1
+                        && admission::mutual_removal_request(
+                            &self.state,
+                            &request,
+                            self.identity.id(),
+                            peer.device_id,
+                            hash,
+                        )
+                        .unwrap_or(false);
+                    self.sessions
+                        .get_mut(&id)
+                        .unwrap()
+                        .arm_deadline(Duration::from_millis(200));
+                    if mutual {
+                        self.fresh_after_revocation().map_err(|_| v1::ErrorCode::StateConflict)?;
+                    }
                     return Ok(());
                 }
                 if let Some(candidate) =
@@ -1241,7 +1292,7 @@ impl Owner {
                 self.sessions.get_mut(&id).expect("link").accepted = Some(candidate.clone());
                 self.links.set_half_open(id);
                 if advanced {
-                    self.sessions.get_mut(&id).expect("link").deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+                    self.sessions.get_mut(&id).expect("link").arm_deadline(ADMISSION_TIMEOUT);
                 }
                 self.send(
                     id,
@@ -1254,6 +1305,61 @@ impl Owner {
                 )?;
             }
             Message::ConfigReply(reply) => {
+                if !self.state.roster().contains(peer.device_id) {
+                    let same =
+                        self.sessions[&id].peer.as_ref().expect("greeting").anchor()? == self.state.roster().anchor();
+                    let sent = self.sessions[&id].sent.clone();
+                    let mutual = same
+                        && self.state.roster().next_epoch(peer.device_id)? > 1
+                        && self.state.roster().members().count() == 1
+                        && admission::mutual_removal_reply(
+                            &self.state,
+                            sent.as_ref(),
+                            &reply,
+                            self.identity.id(),
+                            peer.device_id,
+                            hash,
+                        )
+                        .unwrap_or(false);
+                    if mutual {
+                        let remote = self.sessions.get(&id).and_then(|s| s.remote);
+                        self.fresh_after_revocation().map_err(|_| v1::ErrorCode::StateConflict)?;
+                        self.close(id, Disconnect::MemberRemoved);
+                        let reprobe = self
+                            .queries
+                            .iter()
+                            .filter(|(_, q)| {
+                                !q.released
+                                    && q.boot.is_none()
+                                    && (q.peer == Some(peer.device_id) || remote == Some(q.address))
+                            })
+                            .map(|(query_id, q)| (query_id.clone(), q.generation, q.address))
+                            .collect::<Vec<_>>();
+                        for (query_id, generation, address) in reprobe {
+                            let links = self.links.clone();
+                            let incoming = self.incoming_tx.clone();
+                            tokio::spawn(async move {
+                                let result = links.probe_address(address).await;
+                                let _ = incoming.send(Incoming::Probe {
+                                    operation: query_id,
+                                    generation,
+                                    result,
+                                });
+                            });
+                        }
+                        if self.connecting.values().any(|c| c.device == peer.device_id)
+                            && let Some(address) = remote.or_else(|| {
+                                self.nearby
+                                    .get(&peer.device_id)
+                                    .and_then(|s| s.sighting.addrs.first())
+                                    .copied()
+                            })
+                        {
+                            self.dials.entry(peer.device_id).or_default().redial_connecting = Some(address);
+                        }
+                        return Ok(());
+                    }
+                }
                 self.require_known_member(id)?;
                 let sent = self.sessions[&id].sent.as_ref().ok_or(v1::ErrorCode::StateConflict)?;
                 if let Some(candidate) =
@@ -1641,7 +1747,7 @@ impl Owner {
         // A repeated current-root lookup can ask for the same Request again.
         // Reply to it, but do not turn that replay into admission progress.
         if advanced || session.deadline.is_none() {
-            session.deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+            session.arm_deadline(ADMISSION_TIMEOUT);
         }
         self.send(id, request)
     }
@@ -1681,7 +1787,7 @@ impl Owner {
         let session = self.sessions.get_mut(&id).ok_or(v1::ErrorCode::NotReady)?;
         session.ready = true;
         session.admitted_anchor = Some(self.state.roster().anchor());
-        session.deadline = None;
+        session.clear_deadline();
         let peer = session.peer_boot;
         self.links.set_ready(id);
         let dial = self.dials.entry(peer.device_id).or_default();
@@ -1802,7 +1908,9 @@ impl Owner {
                 peer_id = session.peer_boot.device_id.to_hex().as_str(), link = id.0,
                 stage = if session.peer.is_none() { "instance" } else { "config_ready" },
                 result = "failed", reason = "handshake_timeout",
-                duration_ms = ADMISSION_TIMEOUT.as_millis() as u64,
+                duration_ms = session.deadline_armed_at.map_or(ADMISSION_TIMEOUT.as_millis() as u64, |at| {
+                    now.saturating_duration_since(at).as_millis() as u64
+                }),
                 "Configuration admission stalled; closing link for normal redial");
             self.close(id, Disconnect::HandshakeTimeout);
         }

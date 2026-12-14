@@ -238,6 +238,17 @@ impl Router {
             })
     }
 
+    pub(super) fn is_lock_escape_modifier(&self, code: KeyCode) -> bool {
+        let Some(modifier) = Mods::of(code) else {
+            return false;
+        };
+        self.hotkeys
+            .bindings()
+            .iter()
+            .filter(|b| b.action == "lock_escape")
+            .any(|b| Mods::of(b.chord.key) == Some(modifier))
+    }
+
     fn local_keyboard_lock_escape_held(&self) -> bool {
         self.capture_available && !self.paused && !self.keyboard_disabled() && self.lock_escape_binding_held(false)
     }

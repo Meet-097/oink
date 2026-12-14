@@ -46,12 +46,51 @@ pub(super) fn clear() {
         ledger.pending.clear();
     });
 }
+fn modifier_hid_from_vk(vk: u32) -> Option<KeyCode> {
+    Some(match vk {
+        0x5b => KeyCode::LEFT_GUI,
+        0x5c => KeyCode::RIGHT_GUI,
+        0xa0 => KeyCode::LEFT_SHIFT,
+        0xa1 => KeyCode::RIGHT_SHIFT,
+        0xa2 => KeyCode::LEFT_CTRL,
+        0xa3 => KeyCode::RIGHT_CTRL,
+        0xa4 => KeyCode::LEFT_ALT,
+        0xa5 => KeyCode::RIGHT_ALT,
+        _ => return None,
+    })
+}
+
+fn neutral_modifier_pair(vk: u32) -> Option<(KeyCode, KeyCode)> {
+    Some(match vk {
+        0x10 => (KeyCode::LEFT_SHIFT, KeyCode::RIGHT_SHIFT),
+        0x11 => (KeyCode::LEFT_CTRL, KeyCode::RIGHT_CTRL),
+        0x12 => (KeyCode::LEFT_ALT, KeyCode::RIGHT_ALT),
+        _ => return None,
+    })
+}
+
 pub(super) fn capture(message: u32, info: &KBDLLHOOKSTRUCT) -> Option<Release> {
     if !matches!(message, WM_KEYUP | WM_SYSKEYUP) {
         return None;
     }
-    let code = keymap::scancode_to_hid(keyboard_scancode(info)?)?;
-    let generation = LEDGER.with_borrow(|ledger| ledger.passed.get(&code).copied())?;
+    let resolved = keyboard_scancode(info)
+        .and_then(keymap::scancode_to_hid)
+        .or_else(|| modifier_hid_from_vk(info.vkCode));
+    let (code, generation) = LEDGER.with_borrow(|ledger| {
+        if let Some(code) = resolved
+            && let Some(generation) = ledger.passed.get(&code).copied()
+        {
+            return Some((code, generation));
+        }
+        if let Some((left, right)) = neutral_modifier_pair(info.vkCode) {
+            for candidate in [left, right] {
+                if let Some(generation) = ledger.passed.get(&candidate).copied() {
+                    return Some((candidate, generation));
+                }
+            }
+        }
+        None
+    })?;
     // The physical identity is stable across a NumLock transition, while the
     // routed HID meaning must match the original DOWN.
     let output = with_state(|st| st.key_outputs.get(&code.0).copied())

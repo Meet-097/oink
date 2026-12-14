@@ -528,6 +528,21 @@ pub(crate) fn rgba_to_dib24(img: &Rgba) -> Vec<u8> {
     v
 }
 
+/// RGBA → `CF_BITMAP` serialized medium (`w: i32`, `h: i32`, bottom-up 32-bit BGRX, white-blended).
+pub(crate) fn rgba_to_bitmap(img: &Rgba) -> Vec<u8> {
+    let (w, h) = (img.width as usize, img.height as usize);
+    let mut v = Vec::with_capacity(8 + w * h * 4);
+    put_u32(&mut v, img.width);
+    put_u32(&mut v, img.height);
+    let blend = |c: u8, a: u8| -> u8 { ((u32::from(c) * u32::from(a) + 255 * (255 - u32::from(a)) + 127) / 255) as u8 };
+    for y in (0..h).rev() {
+        for px in img.data[y * w * 4..(y + 1) * w * 4].as_chunks::<4>().0 {
+            v.extend_from_slice(&[blend(px[2], px[3]), blend(px[1], px[3]), blend(px[0], px[3]), 255]);
+        }
+    }
+    v
+}
+
 #[cfg(all(test, debug_assertions))]
 mod tests {
     use super::*;
@@ -849,5 +864,15 @@ mod tests {
         let dib = rgba_to_dibv5(&sample());
         assert!(decode_dib(&dib[..dib.len() - 1]).is_err());
         assert!(decode_dib(&dib[..20]).is_err());
+    }
+
+    #[test]
+    fn rgba_to_bitmap_roundtrips_with_dib24_blending() {
+        let s = sample();
+        let from_bitmap = decode_png(&bitmap_to_png(&rgba_to_bitmap(&s)).unwrap()).unwrap();
+        let from_dib24 = decode_png(&dib_to_png(&rgba_to_dib24(&s)).unwrap()).unwrap();
+        assert_eq!(from_bitmap.width, from_dib24.width);
+        assert_eq!(from_bitmap.height, from_dib24.height);
+        assert_eq!(from_bitmap.data, from_dib24.data);
     }
 }

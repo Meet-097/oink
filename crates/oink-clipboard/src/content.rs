@@ -124,6 +124,7 @@ pub trait Provider: Send + Sync + 'static {
     fn namespace(&self) -> Option<Arc<dyn namespace::Namespace>> {
         None
     }
+    fn record_served_image(&self, _digest: crate::dedupe::PngDigest) {}
     fn cancel(&self) {}
 }
 
@@ -213,6 +214,9 @@ impl Provider for Identified {
     }
     fn namespace(&self) -> Option<Arc<dyn namespace::Namespace>> {
         self.files.clone()
+    }
+    fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        self.provider.record_served_image(digest);
     }
     fn cancel(&self) {
         self.provider.cancel();
@@ -347,6 +351,9 @@ impl Provider for Rebound {
     }
     fn reader_guard(&self, id: RepresentationId) -> io::Result<ReaderGuard> {
         self.actual.reader_guard(self.mapped(id)?)
+    }
+    fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        self.actual.record_served_image(digest);
     }
     fn cancel(&self) {
         self.actual.cancel();

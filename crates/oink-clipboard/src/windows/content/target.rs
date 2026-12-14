@@ -1,6 +1,240 @@
 use super::super::vfile;
 use super::diagnostics::{HResultClass, Observation, Stage, reason_code};
 use super::*;
+use std::collections::HashMap;
+use std::io::Read as _;
+use std::sync::{
+    Condvar, Mutex,
+    atomic::{AtomicBool, Ordering},
+};
+use std::time::Duration;
+
+const IMAGE_PREFETCH_LIMIT: usize = 64 * 1024 * 1024;
+
+fn is_png_cf(cf: u16) -> bool {
+    u32::from(cf) == super::super::formats().png
+        || matches!(name(cf), Some(NativeFormat::WindowsRegistered(n)) if super::png_name(&n))
+}
+fn is_image_cf(cf: u16) -> bool {
+    is_png_cf(cf) || matches!(cf, 2 | 8 | 17)
+}
+fn record_served_image_bytes(provider: &dyn Provider, cf: u16, bytes: &[u8]) {
+    if bytes.len() > IMAGE_PREFETCH_LIMIT {
+        return;
+    }
+    let png = if is_png_cf(cf) {
+        Some(bytes.to_vec())
+    } else if matches!(cf, 8 | 17) {
+        super::super::image::dib_to_png(bytes).ok()
+    } else if cf == 2 {
+        super::super::image::bitmap_to_png(bytes).ok()
+    } else {
+        None
+    };
+    if let Some(png) = png
+        && let Some(digest) = crate::dedupe::png_digest(&png)
+    {
+        provider.record_served_image(digest);
+    }
+}
+
+struct PrefetchedImages {
+    png: Option<Arc<Vec<u8>>>,
+    dib: Option<Arc<Vec<u8>>>,
+    dibv5: Option<Arc<Vec<u8>>>,
+    bitmap: Option<Arc<Vec<u8>>>,
+    exact: HashMap<u16, Arc<Vec<u8>>>,
+}
+impl PrefetchedImages {
+    fn get(&self, cf: u16) -> Option<Arc<Vec<u8>>> {
+        if let Some(exact) = self.exact.get(&cf) {
+            return Some(Arc::clone(exact));
+        }
+        if is_png_cf(cf) {
+            return self.png.clone();
+        }
+        match cf {
+            8 => self.dib.clone(),
+            17 => self.dibv5.clone(),
+            2 => self.bitmap.clone(),
+            _ => None,
+        }
+    }
+}
+enum PrefetchState {
+    Idle,
+    Pending,
+    Ready(PrefetchedImages),
+    Fallback,
+    Cancelled,
+}
+pub(crate) struct ImagePrefetch {
+    state: Mutex<PrefetchState>,
+    ready: Condvar,
+    cancelled: AtomicBool,
+}
+impl std::fmt::Debug for ImagePrefetch {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("ImagePrefetch").finish_non_exhaustive()
+    }
+}
+impl ImagePrefetch {
+    fn idle() -> Self {
+        Self {
+            state: Mutex::new(PrefetchState::Idle),
+            ready: Condvar::new(),
+            cancelled: AtomicBool::new(false),
+        }
+    }
+    pub(crate) fn cancel(&self) {
+        self.cancelled.store(true, Ordering::Release);
+        let mut state = self.state.lock().unwrap();
+        if matches!(*state, PrefetchState::Idle | PrefetchState::Pending) {
+            *state = PrefetchState::Cancelled;
+        }
+        self.ready.notify_all();
+    }
+    fn get_or_wait(&self, cf: u16) -> Option<Arc<Vec<u8>>> {
+        let mut state = self.state.lock().unwrap();
+        loop {
+            match &*state {
+                PrefetchState::Pending => {
+                    let wait = if let Some(read) = content::native_read::remote_read() {
+                        let left = read.remaining();
+                        if left.is_zero() {
+                            return None;
+                        }
+                        left.min(Duration::from_millis(50))
+                    } else {
+                        Duration::from_millis(50)
+                    };
+                    state = self.ready.wait_timeout(state, wait).unwrap().0;
+                }
+                PrefetchState::Ready(images) => return images.get(cf),
+                PrefetchState::Idle | PrefetchState::Fallback | PrefetchState::Cancelled => return None,
+            }
+        }
+    }
+}
+struct PrefetchCandidate {
+    cf: u16,
+    reps: Vec<RepresentationId>,
+}
+pub(crate) struct PrefetchLaunch {
+    handle: Arc<ImagePrefetch>,
+    contents: Arc<dyn Provider>,
+    inventory: Inventory,
+    foreign: bool,
+    candidates: Vec<PrefetchCandidate>,
+}
+impl PrefetchLaunch {
+    pub(crate) fn handle(&self) -> Arc<ImagePrefetch> {
+        Arc::clone(&self.handle)
+    }
+    pub(crate) fn spawn(self) {
+        let handle = Arc::clone(&self.handle);
+        if std::thread::Builder::new()
+            .name("oink-clip-img-prefetch".into())
+            .spawn(move || self.run())
+            .is_err()
+        {
+            let mut state = handle.state.lock().unwrap();
+            if !handle.cancelled.load(Ordering::Acquire) {
+                *state = PrefetchState::Fallback;
+            }
+            handle.ready.notify_all();
+        }
+    }
+    fn run(self) {
+        // Never call native_read::Callback::begin() here: background prefetch
+        // must outlive the 500ms synchronous GetData timeout on slow links.
+        let prefetched = self.fetch_first();
+        let mut state = self.handle.state.lock().unwrap();
+        if self.handle.cancelled.load(Ordering::Acquire) || matches!(*state, PrefetchState::Cancelled) {
+            *state = PrefetchState::Cancelled;
+        } else {
+            *state = match prefetched {
+                Some(images) => PrefetchState::Ready(images),
+                None => PrefetchState::Fallback,
+            };
+        }
+        self.handle.ready.notify_all();
+    }
+    fn fetch_first(&self) -> Option<PrefetchedImages> {
+        for candidate in &self.candidates {
+            for &rep_id in &candidate.reps {
+                if self.handle.cancelled.load(Ordering::Acquire) {
+                    return None;
+                }
+                let Some(rep) = content::find(&self.inventory, rep_id) else {
+                    continue;
+                };
+                match &rep.data {
+                    RepresentationData::Reader {
+                        size: ContentSize::Known(n),
+                    } if *n > IMAGE_PREFETCH_LIMIT as u64 => continue,
+                    RepresentationData::Inline(b) if b.len() > IMAGE_PREFETCH_LIMIT => continue,
+                    RepresentationData::Unavailable(_) | RepresentationData::File(_) => continue,
+                    _ => {}
+                }
+                let Ok(mut reader) = self.contents.open(rep_id) else {
+                    continue;
+                };
+                if self.handle.cancelled.load(Ordering::Acquire) {
+                    return None;
+                }
+                let mut raw = Vec::new();
+                if (&mut reader)
+                    .take(IMAGE_PREFETCH_LIMIT as u64 + 1)
+                    .read_to_end(&mut raw)
+                    .is_err()
+                    || raw.len() > IMAGE_PREFETCH_LIMIT
+                {
+                    continue;
+                }
+                if self.handle.cancelled.load(Ordering::Acquire) {
+                    return None;
+                }
+                let decoded_png = if self.foreign {
+                    content::decode_standard(rep, &raw)
+                } else {
+                    WindowsTranslator.standard_with_source(rep, &raw, self.contents.as_ref())
+                }
+                .ok()
+                .and_then(|items| {
+                    items.into_iter().find_map(|d| match d {
+                        ClipData::Png(png) => Some(png),
+                        _ => None,
+                    })
+                });
+                let Some(png_bytes) = decoded_png else {
+                    continue;
+                };
+                if let Some(digest) = crate::dedupe::png_digest(&png_bytes) {
+                    self.contents.record_served_image(digest);
+                }
+                let mut images = PrefetchedImages {
+                    png: None,
+                    dib: None,
+                    dibv5: None,
+                    bitmap: None,
+                    exact: HashMap::new(),
+                };
+                if !self.foreign {
+                    images.exact.insert(candidate.cf, Arc::new(raw));
+                }
+                if let Ok(rgba) = super::super::image::decode_png(&png_bytes) {
+                    images.dib = Some(Arc::new(super::super::image::rgba_to_dib24(&rgba)));
+                    images.dibv5 = Some(Arc::new(super::super::image::rgba_to_dibv5(&rgba)));
+                    images.bitmap = Some(Arc::new(super::super::image::rgba_to_bitmap(&rgba)));
+                }
+                images.png = Some(Arc::new(png_bytes));
+                return Some(images);
+            }
+        }
+        None
+    }
+}
 
 pub(super) struct Binding {
     pub format: FORMATETC,
@@ -18,6 +252,14 @@ pub(crate) struct Target {
     pub(crate) shortcut: Option<Arc<dyn crate::FileContents>>,
     bindings: Vec<Binding>,
     rendered: Option<RenderedFormats>,
+    image_prefetch: Option<Arc<ImagePrefetch>>,
+}
+impl Drop for Target {
+    fn drop(&mut self) {
+        if let Some(prefetch) = &self.image_prefetch {
+            prefetch.cancel();
+        }
+    }
 }
 impl Target {
     #[cfg(all(test, debug_assertions))]
@@ -66,6 +308,64 @@ impl Target {
     }
     pub(crate) fn check(&self, f: &FORMATETC) -> bool {
         self.bindings(f).next().is_some()
+    }
+    pub(crate) fn prepare_prefetch(&self) -> Option<PrefetchLaunch> {
+        let handle = self.image_prefetch.as_ref()?;
+        let mut candidates = Vec::new();
+        let rank = |cf: u16| -> Option<u8> {
+            if is_png_cf(cf) {
+                Some(0)
+            } else if cf == 17 {
+                Some(1)
+            } else if cf == 8 {
+                Some(2)
+            } else if cf == 2 {
+                Some(3)
+            } else {
+                None
+            }
+        };
+        let mut ranked: Vec<(u8, u16, Vec<RepresentationId>)> = Vec::new();
+        for binding in &self.bindings {
+            if binding.format.dwAspect != DVASPECT_CONTENT.0 || binding.format.lindex != -1 {
+                continue;
+            }
+            let Some(order) = rank(binding.format.cfFormat) else {
+                continue;
+            };
+            let mut reps = Vec::with_capacity(1 + binding.alternatives.len());
+            reps.push(binding.representation);
+            reps.extend(binding.alternatives.iter().copied());
+            if let Some((_, _, existing)) = ranked.iter_mut().find(|(_, cf, _)| *cf == binding.format.cfFormat) {
+                for id in reps {
+                    if !existing.contains(&id) {
+                        existing.push(id);
+                    }
+                }
+            } else {
+                ranked.push((order, binding.format.cfFormat, reps));
+            }
+        }
+        ranked.sort_by_key(|(order, cf, _)| (*order, *cf));
+        for (_, cf, reps) in ranked {
+            candidates.push(PrefetchCandidate { cf, reps });
+        }
+        if candidates.is_empty() {
+            return None;
+        }
+        let mut state = handle.state.lock().unwrap();
+        if !matches!(*state, PrefetchState::Idle) || handle.cancelled.load(Ordering::Acquire) {
+            return None;
+        }
+        *state = PrefetchState::Pending;
+        drop(state);
+        Some(PrefetchLaunch {
+            handle: Arc::clone(handle),
+            contents: Arc::clone(&self.spec.contents),
+            inventory: self.spec.inventory.clone(),
+            foreign: self.spec.inventory.platform != ClipPlatform::Windows,
+            candidates,
+        })
     }
     pub(crate) fn get(&self, f: &FORMATETC, observe: impl Fn() -> Observation) -> windows::core::Result<STGMEDIUM> {
         let mut failure = windows::core::Error::from(DV_E_FORMATETC);
@@ -179,6 +479,16 @@ impl Target {
             *stage = Stage::RestoreMedium;
             return medium::restore(binding.medium, &bytes);
         }
+        if let Some(prefetch) = &self.image_prefetch
+            && f.dwAspect == DVASPECT_CONTENT.0
+            && f.lindex == -1
+            && is_image_cf(f.cfFormat)
+            && let Some(bytes) = prefetch.get_or_wait(f.cfFormat)
+        {
+            trace.success(bytes.len() as u64);
+            *stage = Stage::RestoreMedium;
+            return medium::restore(binding.medium, &bytes);
+        }
         let result = (|| {
             let context = oink_foundation::drag_trace::Context {
                 offer: self.spec.inventory.id.clip.seq,
@@ -275,6 +585,9 @@ impl Target {
             return file_medium(&bytes);
         }
         *stage = Stage::RestoreMedium;
+        if is_image_cf(f.cfFormat) && f.dwAspect == DVASPECT_CONTENT.0 && f.lindex == -1 {
+            record_served_image_bytes(self.spec.contents.as_ref(), f.cfFormat, &bytes);
+        }
         let medium = medium::restore(binding.medium, &bytes)?;
         if let Some(cache) = cache {
             cache.borrow_mut().insert(key, Arc::new(bytes));
@@ -518,12 +831,41 @@ fn build_inner(mut spec: NativeSpec, clipboard: bool) -> Result<Target, Clipboar
             });
         }
     }
+    let shortcut = super::shortcut::Shortcut::for_spec(&spec);
+    let image_prefetch = is_prefetchable_image_offer(&spec, &bindings, shortcut.is_some(), clipboard)
+        .then(|| Arc::new(ImagePrefetch::idle()));
     Ok(Target {
-        shortcut: super::shortcut::Shortcut::for_spec(&spec),
+        shortcut,
         spec,
         bindings,
         rendered: None,
+        image_prefetch,
     })
+}
+fn is_prefetchable_image_offer(spec: &NativeSpec, bindings: &[Binding], has_shortcut: bool, clipboard: bool) -> bool {
+    if !clipboard
+        || has_shortcut
+        || !spec.files.is_empty()
+        || spec.file_contents.is_some()
+        || spec.inventory.has_promises()
+        || !spec.inventory.namespace_roots_for(ClipPlatform::Windows).is_empty()
+        || spec.inventory.items.iter().any(|item| item.file.is_some())
+    {
+        return false;
+    }
+    let has_non_image_content = spec.inventory.wanted(ClipPlatform::Windows).any(|rep| {
+        matches!(
+            rep.standard,
+            Some(StandardFormat::Text | StandardFormat::Html | StandardFormat::Rtf | StandardFormat::Url)
+        ) || matches!(rep.format, NativeFormat::WindowsPredefined(1 | 7 | 13 | 15))
+            || matches!(rep.data, RepresentationData::File(_))
+    });
+    if has_non_image_content {
+        return false;
+    }
+    bindings
+        .iter()
+        .any(|b| b.format.dwAspect == DVASPECT_CONTENT.0 && b.format.lindex == -1 && is_image_cf(b.format.cfFormat))
 }
 pub(crate) fn set_clipboard_guarded(
     mut spec: NativeSpec,
@@ -1452,6 +1794,120 @@ pub(crate) mod tests {
         })
         .join()
         .unwrap();
+    }
+    #[test]
+    fn image_only_offer_prefetches_in_background_and_serves_cached_formats() {
+        use crate::content::url::tests::source;
+        use std::sync::atomic::{AtomicUsize, Ordering};
+        super::super::tests::sta(|| {
+            struct Counted {
+                inner: crate::content::url::tests::Memory,
+                opens: Arc<AtomicUsize>,
+            }
+            impl Provider for Counted {
+                fn inventory(&self) -> Inventory {
+                    self.inner.inventory()
+                }
+                fn translator(&self) -> Arc<dyn Translator> {
+                    self.inner.translator()
+                }
+                fn open(&self, id: RepresentationId) -> io::Result<crate::FileReader> {
+                    self.opens.fetch_add(1, Ordering::Relaxed);
+                    self.inner.open(id)
+                }
+            }
+            let mut memory = source(ClipPlatform::Mac, &[("public.png", crate::dnd::preview::asymmetric_png())]);
+            memory.inventory.items[0].representations[0].standard = Some(StandardFormat::Png);
+            let opens = Arc::new(AtomicUsize::new(0));
+            let target = build(NativeSpec {
+                inventory: memory.inventory(),
+                contents: Arc::new(Counted {
+                    inner: memory,
+                    opens: opens.clone(),
+                }),
+                files: vec![],
+                file_contents: None,
+                sensitivity: crate::Sensitivity::Normal,
+            })
+            .unwrap();
+            assert_eq!(opens.load(Ordering::Relaxed), 0);
+            let launch = target.prepare_prefetch().expect("image-only offer must prefetch");
+            launch.spawn();
+            let png = super::super::super::formats().png as u16;
+            for cf in [png, 8, 17] {
+                let format = target.formats().into_iter().find(|f| f.cfFormat == cf).unwrap();
+                let mut value = target
+                    .get(&format, || super::diagnostics::Publication::new().observe(None))
+                    .unwrap();
+                // SAFETY: get returned an owned medium; release it once.
+                unsafe { ReleaseStgMedium(&mut value) };
+            }
+            assert_eq!(opens.load(Ordering::Relaxed), 1, "all image formats must reuse one prefetch read");
+        });
+    }
+    #[test]
+    fn mixed_text_or_file_offer_skips_image_prefetch() {
+        super::super::tests::sta(|| {
+            let (spec, _) = chrome_native(std::time::Duration::ZERO);
+            let target = build(spec).unwrap();
+            assert!(target.prepare_prefetch().is_none());
+        });
+    }
+    #[test]
+    fn cancelled_image_prefetch_unblocks_waiter_and_falls_back() {
+        use crate::content::url::tests::source;
+        super::super::tests::sta(|| {
+            struct Gated {
+                inner: crate::content::url::tests::Memory,
+                entered: std::sync::mpsc::Sender<()>,
+                release: Arc<(Mutex<bool>, Condvar)>,
+            }
+            impl Provider for Gated {
+                fn inventory(&self) -> Inventory {
+                    self.inner.inventory()
+                }
+                fn translator(&self) -> Arc<dyn Translator> {
+                    self.inner.translator()
+                }
+                fn open(&self, id: RepresentationId) -> io::Result<crate::FileReader> {
+                    let _ = self.entered.send(());
+                    let (lock, cvar) = &*self.release;
+                    let mut go = lock.lock().unwrap();
+                    while !*go {
+                        go = cvar.wait(go).unwrap();
+                    }
+                    self.inner.open(id)
+                }
+            }
+            let mut memory = source(ClipPlatform::Mac, &[("public.png", crate::dnd::preview::asymmetric_png())]);
+            memory.inventory.items[0].representations[0].standard = Some(StandardFormat::Png);
+            let (tx, rx) = std::sync::mpsc::channel();
+            let release = Arc::new((Mutex::new(false), Condvar::new()));
+            let target = build(NativeSpec {
+                inventory: memory.inventory(),
+                contents: Arc::new(Gated {
+                    inner: memory,
+                    entered: tx,
+                    release: release.clone(),
+                }),
+                files: vec![],
+                file_contents: None,
+                sensitivity: crate::Sensitivity::Normal,
+            })
+            .unwrap();
+            let launch = target.prepare_prefetch().unwrap();
+            let handle = launch.handle();
+            launch.spawn();
+            rx.recv_timeout(Duration::from_secs(2)).unwrap();
+            let cancel_handle = Arc::clone(&handle);
+            std::thread::spawn(move || {
+                std::thread::sleep(Duration::from_millis(20));
+                cancel_handle.cancel();
+            });
+            assert!(handle.get_or_wait(8).is_none());
+            *release.0.lock().unwrap() = true;
+            release.1.notify_all();
+        });
     }
 }
 

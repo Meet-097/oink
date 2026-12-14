@@ -13,6 +13,7 @@ struct Board {
     inventory: Inventory,
     bytes: Vec<Vec<u8>>,
     reads: Mutex<Vec<String>>,
+    files: Option<Arc<dyn oink_clipboard::content::namespace::Namespace>>,
 }
 struct Utf8;
 impl content::Translator for Utf8 {
@@ -27,7 +28,11 @@ impl content::Translator for Utf8 {
 }
 impl Provider for Board {
     fn inventory(&self) -> Inventory {
-        self.inventory.clone()
+        let mut inventory = self.inventory.clone();
+        if let Some(files) = &self.files {
+            inventory.roots = files.roots();
+        }
+        inventory
     }
     fn open(&self, id: RepresentationId) -> io::Result<oink_clipboard::FileReader> {
         let rep = self
@@ -45,6 +50,9 @@ impl Provider for Board {
     }
     fn translator(&self) -> Arc<dyn content::Translator> {
         Arc::new(Utf8)
+    }
+    fn namespace(&self) -> Option<Arc<dyn oink_clipboard::content::namespace::Namespace>> {
+        self.files.clone()
     }
 }
 fn board(reps: &[(&str, Option<StandardFormat>, &[u8])]) -> Arc<Board> {
@@ -83,6 +91,7 @@ fn board(reps: &[(&str, Option<StandardFormat>, &[u8])]) -> Arc<Board> {
         },
         bytes: reps.iter().map(|(_, _, bytes)| bytes.to_vec()).collect(),
         reads: Mutex::default(),
+        files: None,
     })
 }
 fn captured(board: Arc<Board>) -> Result<oink_clipboard::CapturedClipboard, oink_clipboard::ClipboardError> {
@@ -176,4 +185,94 @@ fn universal_clipboard_content_is_never_read() {
     let fingerprint = identity.fingerprint.unwrap();
     assert!(fingerprint.entries.iter().all(|entry| entry.digest.is_none()));
     assert!(source.reads.lock().unwrap().is_empty(), "promised data is not read");
+}
+
+#[test]
+fn recent_marker_matches_without_echo_base() {
+    let mut recent = VecDeque::new();
+    let id = clip(2).clip;
+    recent.push_back(Recent {
+        clip: id,
+        identity: None,
+    });
+    assert!(recent_marker_match(&recent, id).is_some());
+    assert!(recent_marker_match(&recent, clip(3).clip).is_none());
+}
+
+#[test]
+fn remote_served_image_suppresses_plain_image_and_flattened_png_file_only_when_matching() {
+    let png: &[u8] = &[
+        137, 80, 78, 71, 13, 10, 26, 10, 0, 0, 0, 13, 73, 72, 68, 82, 0, 0, 0, 2, 0, 0, 0, 2, 8, 6, 0, 0, 0, 114,
+        182, 13, 36, 0, 0, 0, 19, 73, 68, 65, 84, 120, 156, 99, 248, 207, 192, 240, 31, 12, 25, 24, 254, 131, 1, 0,
+        73, 200, 9, 247, 20, 99, 50, 157, 0, 0, 0, 0, 73, 69, 78, 68, 174, 66, 96, 130,
+    ];
+    let served = vec![oink_clipboard::dedupe::png_digest(png).unwrap()];
+    let temp = tempfile::tempdir().unwrap();
+    let file_path = temp.path().join("flattened.png");
+    std::fs::write(&file_path, png).unwrap();
+    let ns = oink_clipboard::content::namespace::Local::clipboard(vec![(
+        oink_clipboard::model::NodeId(1),
+        file_path,
+    )])
+    .unwrap();
+    let file_provider = Arc::new(Board {
+        inventory: Inventory {
+            id: OfferId {
+                clip: FoundationClipId {
+                    origin: DeviceId([0; 32]),
+                    seq: 1,
+                },
+                generation: 1,
+            },
+            platform: ClipPlatform::Mac,
+            items: vec![],
+            roots: vec![],
+        },
+        bytes: vec![],
+        reads: Mutex::default(),
+        files: Some(ns),
+    });
+    let mut file_captured = Ok(oink_clipboard::CapturedClipboard {
+        snapshot: ClipSnapshot {
+            items: vec![],
+            sensitivity: Sensitivity::Normal,
+            change_count: 2,
+        },
+        content: Some(file_provider),
+    });
+    let file_id = captured_identity_with_served_images(&mut file_captured, &[], true, true).unwrap();
+    assert_eq!(remote_served_image_echo(&file_id, &served), Some("remote-served-image-file"));
+    assert_eq!(
+        remote_served_image_echo(
+            &file_id,
+            &[(Some([0x55; 32]), (16, 16))]
+        ),
+        None
+    );
+
+    let (digest, dims) = served[0];
+    let image_entry = dedupe::Entry {
+        digest,
+        dimensions: Some(dims),
+        ..dedupe::Entry::new(0, dedupe::DigestClass::Image)
+    };
+    let plain_image_id = CapturedIdentity {
+        fingerprint: Some(Fingerprint {
+            entries: vec![image_entry],
+        }),
+        external: false,
+        marker: None,
+        single_image_file: None,
+    };
+    assert_eq!(remote_served_image_echo(&plain_image_id, &served), Some("remote-served-image"));
+
+    let text_id = CapturedIdentity {
+        fingerprint: Some(Fingerprint {
+            entries: vec![dedupe::Entry::new(0, dedupe::DigestClass::Text)],
+        }),
+        external: false,
+        marker: None,
+        single_image_file: None,
+    };
+    assert_eq!(remote_served_image_echo(&text_id, &served), None);
 }

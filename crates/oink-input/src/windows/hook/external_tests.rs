@@ -472,3 +472,30 @@ fn physical_mouse_nested_in_the_busy_owner_keeps_the_guard_without_borrowing_it(
         }
     }
 }
+
+#[test]
+fn touch_and_pen_promoted_mouse_events_stay_local_in_remote_mode() {
+    let f = Fixture::new();
+    with_state(|s| {
+        s.mode = CaptureMode::Remote {
+            park: oink_foundation::Point::new(960.0, 540.0),
+        };
+    });
+    for (msg, extra) in [
+        (WM_MOUSEMOVE, 0xFF51_5780_usize),
+        (WM_LBUTTONDOWN, 0xFF51_5780_usize),
+        (WM_LBUTTONUP, 0xFF51_5780_usize),
+        (WM_MOUSEMOVE, 0xFF51_5700_usize),
+    ] {
+        let info = MSLLHOOKSTRUCT {
+            pt: POINT { x: 120, y: 240 },
+            dwExtraInfo: extra,
+            ..Default::default()
+        };
+        let res = mouse_proc_with_next(0, WPARAM(msg as usize), LPARAM((&info as *const _) as isize), || {
+            LRESULT(0)
+        });
+        assert_eq!(res, LRESULT(0), "touch/pen msg={msg} extra={extra:#x} must pass locally");
+    }
+    assert!(f.events.lock().unwrap().is_empty());
+}

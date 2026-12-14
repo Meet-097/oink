@@ -18,6 +18,13 @@ thread_local! {
 // transitions and attested boundary releases write this fixed-size snapshot; no key identity is serialized.
 static PHYSICAL_KEYS: [AtomicU32; 256] = [const { AtomicU32::new(0) }; 256];
 
+const MI_WP_SIGNATURE_MASK: u32 = 0xFFFF_FF00;
+const MI_WP_SIGNATURE: u32 = 0xFF51_5700;
+
+pub(super) fn is_touch_or_pen(extra: usize) -> bool {
+    (extra as u32 & MI_WP_SIGNATURE_MASK) == MI_WP_SIGNATURE
+}
+
 pub(super) fn mouse_origin(info: &MSLLHOOKSTRUCT) -> Origin {
     classify(
         inject::own_mouse_tag(info.dwExtraInfo),

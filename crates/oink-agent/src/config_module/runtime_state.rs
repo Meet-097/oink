@@ -266,7 +266,7 @@ impl Owner {
             for (id, session) in &mut self.sessions {
                 if session.ready {
                     session.ready = false;
-                    session.deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+                    session.arm_deadline(ADMISSION_TIMEOUT);
                     self.links.retire(*id);
                     // The transition proof was queued on every old ready C0
                     // before retiring business authority. Resume signed member
@@ -871,7 +871,7 @@ impl Owner {
             if session.peer_boot.device_id == device {
                 session.ready = false;
                 session.departing = true;
-                session.deadline = Some(Instant::now() + Duration::from_secs(10));
+                session.arm_deadline(Duration::from_secs(10));
                 self.links.retire_for_departure(*id);
             }
         }
@@ -898,7 +898,7 @@ impl Owner {
         for (id, session) in &mut self.sessions {
             session.ready = false;
             session.departing = true;
-            session.deadline = Some(Instant::now() + Duration::from_secs(10));
+            session.arm_deadline(Duration::from_secs(10));
             self.links.retire_for_departure(*id);
         }
         self.fresh_after_revocation()

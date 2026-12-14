@@ -132,6 +132,7 @@ pub(crate) enum Command {
     ),
     CancelTouchpad(mpsc::SyncSender<()>),
     Contacts(oink_foundation::contacts::Frame, mpsc::SyncSender<bool>),
+    RetireSwallowedModifiers(u8),
     Stop,
 }
 
@@ -434,6 +435,10 @@ pub(crate) fn reconcile_passed_modifiers(candidates: u8) -> u8 {
     modifier_reconcile::at_boundary(candidates)
 }
 
+pub(crate) fn retire_swallowed_modifiers_here(mask: u8) -> bool {
+    modifier_reconcile::retire_swallowed(mask)
+}
+
 pub(crate) fn on_hook_thread() -> bool {
     IS_HOOK_THREAD.with(Cell::get)
 }
@@ -594,6 +599,9 @@ impl HookHandle {
 
     pub(crate) fn set_relative_capture(&self, enabled: bool) -> Result<(), InputError> {
         self.post(Command::RelativeCapture(enabled))
+    }
+    pub(crate) fn retire_swallowed_modifiers(&self, mask: u8) -> Result<(), InputError> {
+        self.post(Command::RetireSwallowedModifiers(mask))
     }
     pub(crate) fn spawn(handler: EventHandler) -> Result<Self, InputError> {
         Self::spawn_inner(handler, None)
@@ -1017,6 +1025,9 @@ fn process_commands() {
         match cmd {
             Some(Command::Contacts(frame, reply)) => {
                 let _ = reply.send(contacts_here(&frame));
+            }
+            Some(Command::RetireSwallowedModifiers(mask)) => {
+                let _ = modifier_reconcile::retire_swallowed(mask);
             }
             Some(Command::Touchpad(pixels, dpi, phase, reply)) => {
                 let remaining = touchpad_here(pixels, dpi, phase).unwrap_or((1.0, 1.0));
@@ -2636,6 +2647,19 @@ fn mouse_proc_with_next(code: i32, wparam: WPARAM, lparam: LPARAM, next: impl Fn
             // or classify it. Pass it like opted-out external input.
             return external::pass_mouse(wparam.0 as u32, info, next);
         }
+        if !inject::own_mouse_tag(info.dwExtraInfo)
+            && !is_marker(info.dwExtraInfo)
+            && external::is_touch_or_pen(info.dwExtraInfo)
+        {
+            // Direct touchscreen / pen-promoted mouse events stay local and
+            // update warp's external base so the next physical move does not jump.
+            let now = Instant::now();
+            with_state(|st| {
+                st.last_mouse_hook = now;
+                st.pipeline.mouse_callbacks += 1;
+            });
+            return external::pass_mouse(wparam.0 as u32, info, next);
+        }
         let origin_kind = external::mouse_origin(info);
         if origin_kind == crate::windows_external_input::Origin::External
             && external::mouse_local(wparam.0 as u32, info)
@@ -2889,6 +2913,11 @@ fn keyboard_scancode(info: &KBDLLHOOKSTRUCT) -> Option<u16> {
         // Some software-synthesized keys omit the scan code.
         // SAFETY: read-only virtual-key to scan-code lookup.
         return Some(unsafe { MapVirtualKeyW(info.vkCode, MAPVK_VK_TO_VSC_EX) } as u16);
+    }
+    if (info.vkCode == 0x5b && (info.scanCode & 0xff) == 0x5b)
+        || (info.vkCode == 0x5c && (info.scanCode & 0xff) == 0x5c)
+    {
+        return Some(0xe000 | (info.scanCode & 0xff) as u16);
     }
     let extended = info.flags.0 & LLKHF_EXTENDED.0 != 0;
     if extended && shift_scan {

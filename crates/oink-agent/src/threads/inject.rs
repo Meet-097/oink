@@ -899,7 +899,7 @@ pub(crate) fn start_with_trace(
                 {
                     dnd_pending = None;
                 }
-                let Some(queued) = deferred.take().or_else(|| input.pop()) else {
+                let Some(mut queued) = deferred.take().or_else(|| input.pop()) else {
                     if suspend_request.load(std::sync::atomic::Ordering::Acquire) {
                         if producers.load(std::sync::atomic::Ordering::Acquire) != 0 {
                             std::thread::yield_now();
@@ -966,6 +966,82 @@ pub(crate) fn start_with_trace(
                         std::thread::park_timeout(read_back_at.saturating_duration_since(now));
                     }
                     continue;
+                }
+                if !queued.first_motion
+                    && let InjectItem::Inject {
+                        event:
+                            ref mut event @ (InjectEvent::MoveTo { .. }
+                            | InjectEvent::MoveToWithDelta { .. }
+                            | InjectEvent::MoveRelative { .. }),
+                        from,
+                    } = queued.item
+                {
+                    while let Some(next) = input.pop() {
+                        let next_valid = (native.input_safety().accepts(next.safety)
+                            && !suspend_request.load(std::sync::atomic::Ordering::Acquire))
+                            || !session_sensitive(&next.item);
+                        if !next_valid {
+                            if input.len() == CAPACITY / 2
+                                && let Some(wake) = input_wake.get()
+                            {
+                                wake();
+                            }
+                            continue;
+                        }
+                        if next.safety == queued.safety
+                            && !next.first_motion
+                            && let InjectItem::Inject {
+                                event: next_event,
+                                from: next_from,
+                            } = &next.item
+                            && *next_from == from
+                        {
+                            let merged = match (&mut *event, next_event) {
+                                (InjectEvent::MoveTo { pos }, InjectEvent::MoveTo { pos: next_pos }) => {
+                                    *pos = *next_pos;
+                                    true
+                                }
+                                (
+                                    InjectEvent::MoveToWithDelta { pos, dx, dy },
+                                    InjectEvent::MoveToWithDelta {
+                                        pos: next_pos,
+                                        dx: ndx,
+                                        dy: ndy,
+                                    },
+                                ) => {
+                                    *pos = *next_pos;
+                                    *dx += *ndx;
+                                    *dy += *ndy;
+                                    true
+                                }
+                                (
+                                    InjectEvent::MoveRelative { dx, dy },
+                                    InjectEvent::MoveRelative { dx: ndx, dy: ndy },
+                                ) => {
+                                    *dx += *ndx;
+                                    *dy += *ndy;
+                                    true
+                                }
+                                _ => false,
+                            };
+                            if merged {
+                                queued.at = next.at;
+                                queued.source_time = next.source_time;
+                                queued.pointer_scope = next.pointer_scope;
+                                queued.report = next.report;
+                                queued.crossing = next.crossing;
+                                queued._pending = next._pending;
+                                if input.len() == CAPACITY / 2
+                                    && let Some(wake) = input_wake.get()
+                                {
+                                    wake();
+                                }
+                                continue;
+                            }
+                        }
+                        deferred = Some(next);
+                        break;
+                    }
                 }
                 let started = now;
                 let waited = started.saturating_duration_since(queued.at);
@@ -2124,6 +2200,63 @@ mod tests {
                 code: KeyCode::keyboard(5),
                 pressed: false
             }]
+        );
+    }
+
+    #[test]
+    fn queued_pointer_motions_coalesce_without_overtaking_buttons() {
+        use oink_foundation::input::MouseButton;
+        use std::sync::mpsc;
+        let backend = std::sync::Arc::new(oink_test_support::input::FakeInput::new());
+        let handle = start_with_backend(backend.clone(), Box::new(|_| {})).unwrap();
+        let peer = DeviceId([1; 32]);
+        let (started, ready) = mpsc::sync_channel(1);
+        let (finish, wait) = mpsc::sync_channel(1);
+        let (reply, result) = mpsc::sync_channel(1);
+        // Occupy worker thread on LocalUnlock barrier while enqueuing burst.
+        handle.push(InjectItem::LocalUnlock(crate::auto_unlock::typing::Job::new(
+            Box::new(move |_| {
+                started.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            }),
+            reply,
+        )));
+        ready.recv().unwrap();
+        for i in 1..=200u32 {
+            handle.push(InjectItem::Inject {
+                from: Some(peer),
+                event: InjectEvent::MoveToWithDelta {
+                    pos: Point::new(f64::from(i), f64::from(i) * 2.0),
+                    dx: 1.0,
+                    dy: 2.0,
+                },
+            });
+        }
+        handle.push(InjectItem::Inject {
+            from: Some(peer),
+            event: InjectEvent::Button {
+                button: MouseButton::Left,
+                pressed: true,
+            },
+        });
+        finish.send(()).unwrap();
+        result.recv().unwrap().unwrap();
+        let _ = handle.read_cursor(0).recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        let injected = backend.take_injected();
+        assert_eq!(
+            injected,
+            vec![
+                InjectEvent::MoveToWithDelta {
+                    pos: Point::new(200.0, 400.0),
+                    dx: 200.0,
+                    dy: 400.0,
+                },
+                InjectEvent::Button {
+                    button: MouseButton::Left,
+                    pressed: true,
+                },
+            ]
         );
     }
 }

@@ -365,6 +365,70 @@ pub fn reply_revocation(
 ) -> v1::Result<Option<State>> {
     revocation(current, &reply_state(current, sent, reply, peer, hash)?, local, peer)
 }
+/// Verify signed proof from a removed former member showing that it also removed
+/// `local` under the same anchor (mutual offline removal deadlock escape).
+pub fn mutual_removal_request(
+    current: &State,
+    request: &dto::Request,
+    local: DeviceId,
+    peer: DeviceId,
+    hash: [u8; 32],
+) -> v1::Result<bool> {
+    if current.roster().contains(peer) || !current.roster().contains(local) {
+        return Ok(false);
+    }
+    let incoming = if let Some(state) = request.state()? {
+        state
+    } else if let Some(grant) = request.grant()? {
+        if grant.group()? != grant.state()?.group()? {
+            return Err(v1::ErrorCode::AuthenticationFailed.into());
+        }
+        grant.state()?
+    } else {
+        let roster = request.roster()?.ok_or(v1::ErrorCode::MalformedFrame)?;
+        let mut raw = current.wire().raw().clone();
+        raw.insert(3, roster.write());
+        dto::GroupState::from_raw(raw)?
+    };
+    let roster = Roster::verify(incoming.roster()?, current.roster().anchor())?;
+    check_statement(&request.admission()?, peer, current.roster().anchor(), &roster, hash)?;
+    Ok(roster.contains(peer) && !roster.contains(local) && roster.next_epoch(local)? > 1)
+}
+pub fn mutual_removal_reply(
+    current: &State,
+    sent: Option<&State>,
+    reply: &dto::Reply,
+    local: DeviceId,
+    peer: DeviceId,
+    hash: [u8; 32],
+) -> v1::Result<bool> {
+    if current.roster().contains(peer) || !current.roster().contains(local) {
+        return Ok(false);
+    }
+    let result = reply.state()?;
+    let incoming = match result.variant()? {
+        v1::schema::Open::Known(dto::ReplyStateKind::State) => dto::ReplySnapshot::from_raw(result.body()?)?.state()?,
+        v1::schema::Open::Known(dto::ReplyStateKind::Same) => {
+            let sent = sent.ok_or(v1::ErrorCode::StateConflict)?;
+            if dto::ReplySame::from_raw(result.body()?)?.request_state_digest()?.0 != sent.digest()? {
+                return Err(v1::ErrorCode::StateConflict.into());
+            }
+            if let Some(grant) = reply.grant()? {
+                grant.state()?
+            } else if let Some(roster) = reply.roster()? {
+                let mut raw = sent.wire().raw().clone();
+                raw.insert(3, roster.write());
+                dto::GroupState::from_raw(raw)?
+            } else {
+                sent.wire().clone()
+            }
+        }
+        _ => return Err(v1::ErrorCode::UnsupportedValue.into()),
+    };
+    let roster = Roster::verify(incoming.roster()?, current.roster().anchor())?;
+    check_statement(&reply.admission()?, peer, current.roster().anchor(), &roster, hash)?;
+    Ok(roster.contains(peer) && !roster.contains(local) && roster.next_epoch(local)? > 1)
+}
 fn revocation(
     current: &State,
     incoming: &dto::GroupState,

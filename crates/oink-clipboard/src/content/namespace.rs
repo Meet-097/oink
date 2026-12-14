@@ -202,6 +202,9 @@ impl super::Provider for WithFiles {
     fn namespace(&self) -> Option<Arc<dyn Namespace>> {
         Some(self.files.clone())
     }
+    fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        self.provider.record_served_image(digest);
+    }
     fn cancel(&self) {
         self.files.cancel();
         self.provider.cancel();

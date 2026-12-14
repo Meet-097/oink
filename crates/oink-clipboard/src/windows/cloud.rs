@@ -220,6 +220,10 @@ impl Api {
 }
 static CURRENT: Mutex<Weak<Service>> = Mutex::new(Weak::new());
 
+pub(super) fn root() -> Option<PathBuf> {
+    CURRENT.lock().unwrap().upgrade().map(|service| service.root.clone())
+}
+
 pub(crate) fn upgrade_directory(path: &Path) -> io::Result<bool> {
     received::valid_root(path)
 }
@@ -479,6 +483,12 @@ impl Delivery {
                 .all(|file| file.deleted.load(Ordering::Acquire))
     }
 }
+struct FetchRange {
+    key: i64,
+    start: i64,
+    end: i64,
+    cancelled: bool,
+}
 struct Request {
     file_id: i64,
     transfer: i64,
@@ -488,6 +498,36 @@ struct Request {
     total: i64,
     progress: AtomicU64,
     cancelled: AtomicBool,
+    followers: Mutex<Vec<FetchRange>>,
+}
+impl Request {
+    fn primary_cancelled(&self) -> bool {
+        self.cancelled.load(Ordering::Acquire)
+    }
+    fn cancelled(&self) -> bool {
+        self.primary_cancelled() && self.followers.lock().unwrap().iter().all(|f| f.cancelled)
+    }
+    fn cancel(&self, key: i64) -> bool {
+        if key == 0 {
+            self.cancelled.store(true, Ordering::Release);
+            for follower in &mut *self.followers.lock().unwrap() {
+                follower.cancelled = true;
+            }
+            return true;
+        }
+        let mut matched = false;
+        if self.key == key {
+            self.cancelled.store(true, Ordering::Release);
+            matched = true;
+        }
+        for follower in &mut *self.followers.lock().unwrap() {
+            if follower.key == key {
+                follower.cancelled = true;
+                matched = true;
+            }
+        }
+        matched
+    }
 }
 struct Work {
     _pin: native::ReaderPin,
@@ -574,7 +614,7 @@ impl Service {
         let policies = CF_SYNC_POLICIES {
             StructSize: size_of::<CF_SYNC_POLICIES>() as u32,
             Hydration: CF_HYDRATION_POLICY {
-                Primary: CF_HYDRATION_POLICY_FULL,
+                Primary: CF_HYDRATION_POLICY_PROGRESSIVE,
                 Modifier: if api.can_evict_received() {
                     CF_HYDRATION_POLICY_MODIFIER_AUTO_DEHYDRATION_ALLOWED
                 } else {
@@ -986,7 +1026,7 @@ impl Service {
             // fetch timeout. Snapshot first: native calls can race callbacks and
             // disconnect; neither lifecycle nor request locks may span them.
             for (id, request) in requests {
-                if !request.cancelled.load(Ordering::Acquire) {
+                if !request.cancelled() {
                     // SAFETY: these scalar keys came from our connection. If it
                     // disconnected meanwhile, cfapi returns an invalid-key error.
                     let code = unsafe {
@@ -1063,7 +1103,7 @@ impl Service {
             return;
         }
         for request in self.requests.lock().unwrap().values() {
-            request.cancelled.store(true, Ordering::Release);
+            request.cancel(0);
         }
         let key = self.connection.lock().unwrap().take();
         if let Some(key) = key {
@@ -1168,6 +1208,26 @@ unsafe extern "system" fn fetch(info: *const CF_CALLBACK_INFO, params: *const CF
         reject();
         return;
     };
+    {
+        let requests = service.requests.lock().unwrap();
+        if let Some((&active_id, active)) = requests.iter().find(|(_, active)| {
+            active.total > 0
+                && active.file_id == info.FileId
+                && active.transfer == info.TransferKey
+                && !active.cancelled()
+        }) {
+            active.followers.lock().unwrap().push(FetchRange {
+                key: info.RequestKey,
+                start: params.RequiredFileOffset,
+                end: params.RequiredFileOffset.saturating_add(params.RequiredLength),
+                cancelled: false,
+            });
+            tracing::info!(target: "oink_file_diagnostics", file_stage = 2_u8,
+                file_request = active_id, file_index = index, size = info.FileSize,
+                bytes = params.RequiredLength, "cloud file fetch coalesced");
+            return;
+        }
+    }
     let request = Arc::new(Request {
         file_id: info.FileId,
         transfer: info.TransferKey,
@@ -1177,6 +1237,7 @@ unsafe extern "system" fn fetch(info: *const CF_CALLBACK_INFO, params: *const CF
         total: info.FileSize,
         progress: AtomicU64::new(0),
         cancelled: AtomicBool::new(false),
+        followers: Mutex::default(),
     });
     let request_id = service.next.fetch_add(1, Ordering::Relaxed);
     service.requests.lock().unwrap().insert(request_id, request.clone());
@@ -1317,9 +1378,11 @@ unsafe extern "system" fn cancel(info: *const CF_CALLBACK_INFO, _: *const CF_CAL
         .lock()
         .unwrap()
         .iter()
-        .filter(|(_, r)| r.transfer == info.TransferKey && (info.RequestKey == 0 || r.key == info.RequestKey))
+        .filter(|(_, r)| r.transfer == info.TransferKey)
     {
-        request.cancelled.store(true, Ordering::Release);
+        if !request.cancel(info.RequestKey) {
+            continue;
+        }
         tracing::info!(target: "oink_file_diagnostics", file_stage = 3_u8,
             file_request = *id, "cloud file fetch canceled by platform");
         // CANCEL_FETCH_DATA is a notification that the platform has already
@@ -1346,29 +1409,45 @@ impl Work {
         }
         let key = *self.service.connection.lock().unwrap();
         if let Some(key) = key {
-            let op = operation(key, self.request.transfer, self.request.key);
+            let op = operation(key, self.request.transfer, 0);
             let file = self.delivery.file(self.index);
             let mut selected = file.selected.lock().unwrap();
             if let Err(error) = self.hydrate(&op, &mut selected) {
-                let status = if self.request.cancelled.load(Ordering::Acquire) {
+                let error_status = match crate::content::reason(&error) {
+                    crate::model::Unavailable::NoProgress => STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE,
+                    crate::model::Unavailable::Cancelled => STATUS_CLOUD_FILE_REQUEST_CANCELED,
+                    crate::model::Unavailable::Superseded => STATUS_CLOUD_FILE_NOT_IN_SYNC,
+                    _ => STATUS_CLOUD_FILE_UNSUCCESSFUL,
+                };
+                let status = if self.request.cancelled() {
                     STATUS_CLOUD_FILE_REQUEST_CANCELED
                 } else {
-                    match crate::content::reason(&error) {
-                        crate::model::Unavailable::NoProgress => STATUS_CLOUD_FILE_NETWORK_UNAVAILABLE,
-                        crate::model::Unavailable::Cancelled => STATUS_CLOUD_FILE_REQUEST_CANCELED,
-                        crate::model::Unavailable::Superseded => STATUS_CLOUD_FILE_NOT_IN_SYNC,
-                        _ => STATUS_CLOUD_FILE_UNSUCCESSFUL,
-                    }
+                    error_status
                 };
-                let _ = transfer(
-                    &self.service.api,
-                    &op,
+                let followers = std::mem::take(&mut *self.request.followers.lock().unwrap());
+                for (req_key, start, end, cancelled) in std::iter::once((
+                    self.request.key,
                     self.request.start,
-                    self.request.end.saturating_sub(self.request.start),
-                    std::ptr::null(),
-                    status,
-                    self.trace(),
-                );
+                    self.request.end,
+                    self.request.primary_cancelled(),
+                ))
+                .chain(followers.into_iter().map(|f| (f.key, f.start, f.end, f.cancelled)))
+                {
+                    let range_op = operation(key, self.request.transfer, req_key);
+                    let _ = transfer(
+                        &self.service.api,
+                        &range_op,
+                        start,
+                        end.saturating_sub(start),
+                        std::ptr::null(),
+                        if cancelled {
+                            STATUS_CLOUD_FILE_REQUEST_CANCELED
+                        } else {
+                            error_status
+                        },
+                        self.trace(),
+                    );
+                }
                 let _ = self.delivery.fail_received(self.index);
                 if crate::content::reason(&error) == crate::model::Unavailable::NoSuchItem {
                     self.delivery.source_withdrawn(&self.service, self.index);
@@ -1383,7 +1462,7 @@ impl Work {
         self.service.requests.lock().unwrap().remove(&self.id);
     }
     fn hydrate(&self, op: &CF_OPERATION_INFO, selected: &mut (FileMetadata, Option<u64>)) -> io::Result<()> {
-        if self.request.cancelled.load(Ordering::Acquire) {
+        if self.request.cancelled() {
             return Err(unavailable());
         }
         if self.delivery.file(self.index).deleted.load(Ordering::Acquire) {
@@ -1407,7 +1486,7 @@ impl Work {
         if metadata.size > i64::MAX as u64 {
             return Err(crate::content::unavailable(crate::model::Unavailable::InvalidData));
         }
-        if self.request.cancelled.load(Ordering::Acquire) {
+        if self.request.cancelled() {
             return Err(unavailable());
         }
         // Publishing size/timestamps does not select a source version. Binding
@@ -1432,7 +1511,7 @@ impl Work {
             if self.trace().io(63, reader.read(&mut [0u8; 1]))? != 0 {
                 return Err(io::Error::from_raw_os_error(ERROR_INVALID_DATA as i32));
             }
-            if self.request.cancelled.load(Ordering::Acquire)
+            if self.request.cancelled()
                 || self.delivery.file(self.index).deleted.load(Ordering::Acquire)
             {
                 return Err(unavailable());
@@ -1452,7 +1531,7 @@ impl Work {
         let mut buffer = vec![0u8; 64 * 1024];
         let mut offset = 0u64;
         while offset < metadata.size {
-            if self.request.cancelled.load(Ordering::Acquire)
+            if self.request.cancelled()
                 || self.delivery.file(self.index).deleted.load(Ordering::Acquire)
             {
                 return Err(unavailable());
@@ -1464,7 +1543,7 @@ impl Work {
             if offset + count as u64 == metadata.size && self.trace().io(63, reader.read(&mut [0u8; 1]))? != 0 {
                 return Err(io::Error::from_raw_os_error(ERROR_INVALID_DATA as i32));
             }
-            if self.request.cancelled.load(Ordering::Acquire)
+            if self.request.cancelled()
                 || self.delivery.file(self.index).deleted.load(Ordering::Acquire)
             {
                 return Err(unavailable());
@@ -4272,6 +4351,7 @@ mod tests {
             total: 4096,
             progress: AtomicU64::new(0),
             cancelled: AtomicBool::new(false),
+            followers: Mutex::default(),
         })
     }
     #[test]
@@ -4391,6 +4471,77 @@ mod tests {
             TRANSFERS.lock().unwrap().last().unwrap().2,
             STATUS_CLOUD_FILE_NOT_IN_SYNC
         );
+    }
+
+    #[test]
+    fn cancelled_first_read_preserves_another_live_read() {
+        let _serial = SERIAL.lock().unwrap();
+        let temp = tempfile::tempdir().unwrap();
+        let (service, receiver) = fake(temp.path().join("CloudFiles"));
+        let size = 16384;
+        let delivery = service
+            .publish(vec![entry("progressive.bin", size, false)], Bytes::new(size as usize), Instant::now())
+            .unwrap();
+        let id = *service.deliveries.lock().unwrap().keys().next().unwrap();
+        let mut identity = [0u8; 16];
+        identity[..8].copy_from_slice(&id.to_le_bytes());
+        use std::os::windows::io::AsRawHandle;
+        let native = std::fs::OpenOptions::new()
+            .access_mode(FILE_READ_ATTRIBUTES)
+            .share_mode(FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE)
+            .open(delivery.file_path(0))
+            .unwrap();
+        let mut native_id = BY_HANDLE_FILE_INFORMATION::default();
+        // SAFETY: private metadata handle and fixed-size identity output.
+        let found = unsafe { GetFileInformationByHandle(native.as_raw_handle(), &mut native_id) };
+        assert_ne!(found, 0);
+        let file_id = ((u64::from(native_id.nFileIndexHigh) << 32) | u64::from(native_id.nFileIndexLow)) as i64;
+        HYDRATION_TARGETS.lock().unwrap().retain(|(key, ..)| *key != file_id);
+        HYDRATION_TARGETS
+            .lock()
+            .unwrap()
+            .push((file_id, delivery.file_path(0), identity, service.api.info));
+        let make_info = |request_key| CF_CALLBACK_INFO {
+            CallbackContext: (&*service.context as *const Weak<Service>).cast_mut().cast(),
+            FileIdentity: identity.as_ptr().cast(),
+            FileIdentityLength: 16,
+            FileId: file_id,
+            FileSize: size as i64,
+            TransferKey: 42,
+            RequestKey: request_key,
+            ..Default::default()
+        };
+        let make_params = |offset, length| CF_CALLBACK_PARAMETERS {
+            Anonymous: CF_CALLBACK_PARAMETERS_0 {
+                FetchData: CF_CALLBACK_PARAMETERS_0_1 {
+                    RequiredFileOffset: offset,
+                    RequiredLength: length,
+                    ..Default::default()
+                },
+            },
+            ..Default::default()
+        };
+        let info1 = make_info(101);
+        let params1 = make_params(0, 4096);
+        let info2 = make_info(102);
+        let params2 = make_params(4096, 12288);
+        // SAFETY: fake records implement the cfapi callback ABI.
+        unsafe {
+            fetch(&info1, &params1);
+            fetch(&info2, &params2);
+            cancel(&info1, &params1);
+        }
+        let work = receiver.try_recv().unwrap();
+        assert!(receiver.try_recv().is_err(), "second range should coalesce onto active work");
+        assert!(work.request.primary_cancelled());
+        assert!(!work.request.cancelled(), "live follower read must keep hydration alive");
+        work.run();
+        let transfers = TRANSFERS.lock().unwrap();
+        assert_eq!(
+            transfers.iter().map(|(_, bytes, _)| bytes.len()).sum::<usize>(),
+            size as usize
+        );
+        assert!(transfers.iter().all(|(_, _, status)| *status == 0));
     }
 
     fn entry(path: &str, size: u64, dir: bool) -> FileEntry {

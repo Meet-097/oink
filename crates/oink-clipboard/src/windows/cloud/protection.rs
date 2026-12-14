@@ -131,7 +131,7 @@ impl Work {
     pub(super) fn check_hydration_target(&self) -> io::Result<()> {
         let trace = self.trace();
         let file = self.delivery.file(self.index);
-        if self.request.cancelled.load(Ordering::Acquire)
+        if self.request.cancelled()
             || file.deleted.load(Ordering::Acquire)
             || file.withdrawn.load(Ordering::Acquire)
             || file.local_final.load(Ordering::Acquire)

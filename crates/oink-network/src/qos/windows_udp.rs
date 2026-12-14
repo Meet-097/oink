@@ -11,6 +11,15 @@ use std::{
 };
 use tokio::io::Interest;
 
+const WSAEMSGSIZE: i32 = 10040;
+
+fn drop_mtu_probe_error(result: io::Result<()>) -> io::Result<()> {
+    match result {
+        Err(error) if error.raw_os_error() == Some(WSAEMSGSIZE) => Ok(()),
+        other => other,
+    }
+}
+
 #[derive(Debug)]
 pub(super) struct Socket {
     io: tokio::net::UdpSocket,
@@ -65,7 +74,7 @@ impl AsyncUdpSocket for Socket {
         // The dedicated connected probe has one peer and no source hint/GSO.
         // Use connected send so Winsock reports that peer's ICMP failures.
         if self.fail_fast {
-            return self.io.try_send(transmit.contents).map(|_| ());
+            return drop_mtu_probe_error(self.io.try_send(transmit.contents).map(|_| ()));
         }
         // Both attempts share Tokio's readiness guard: WouldBlock on either
         // attempt clears write readiness and wakes Quinn via its own poller.
@@ -95,6 +104,7 @@ impl AsyncUdpSocket for Socket {
                 super::source_hint::record(transmit.destination, segmented_host_unreachable);
             }
             match result {
+                Err(error) if !self.fail_fast && error.raw_os_error() == Some(WSAEMSGSIZE) => Ok(()),
                 Err(error) if !self.fail_fast && !resent && error.kind() != io::ErrorKind::WouldBlock => {
                     // Preserve quinn-udp::send's log-and-drop policy for all
                     // other errors, without making a second system send.
@@ -202,5 +212,16 @@ mod tests {
                 assert_eq!(meta[0].ecn, Some(udp::EcnCodepoint::Ect0));
             }
         }
+    }
+
+    #[test]
+    fn wsaemsgsize_is_dropped_as_lost_mtu_probe() {
+        assert!(drop_mtu_probe_error(Err(io::Error::from_raw_os_error(WSAEMSGSIZE))).is_ok());
+        assert_eq!(
+            drop_mtu_probe_error(Err(io::Error::from_raw_os_error(10054)))
+                .unwrap_err()
+                .raw_os_error(),
+            Some(10054)
+        );
     }
 }

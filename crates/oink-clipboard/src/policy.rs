@@ -211,6 +211,9 @@ impl Provider for Filtered {
     fn local_batch(&self) -> Option<crate::store::Batch> {
         self.policy.enabled().then(|| self.provider.local_batch()).flatten()
     }
+    fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        self.provider.record_served_image(digest);
+    }
     fn cancel(&self) {
         self.provider.cancel();
     }

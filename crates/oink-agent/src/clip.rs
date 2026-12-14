@@ -95,6 +95,8 @@ pub(crate) struct CapturedIdentity {
     external: bool,
     /// An Oink clip marker naming a clip this device knows.
     marker: Option<ClipId>,
+    /// Digested single `.png` file when comparing against recently served remote images.
+    single_image_file: Option<oink_clipboard::dedupe::PngDigest>,
 }
 /// Clipboard state before an uncaptured local change, kept until the capture
 /// decides whether the change duplicates the content it replaced.
@@ -275,6 +277,50 @@ struct Task {
     on_activity: OnActivity,
     name_of: NameOf,
 }
+fn recent_marker_match(recent: &VecDeque<Recent>, clip: ClipId) -> Option<&Recent> {
+    recent.iter().find(|entry| entry.clip == clip)
+}
+fn matches_served_image(
+    digest: Option<[u8; 32]>,
+    dimensions: Option<(u32, u32)>,
+    served: &[oink_clipboard::dedupe::PngDigest],
+) -> bool {
+    let Some(dims) = dimensions else {
+        return false;
+    };
+    served.iter().any(|(sd, sdims)| {
+        *sdims == dims
+            && match (digest, sd) {
+                (Some(a), Some(b)) => a == *b,
+                _ => true,
+            }
+    })
+}
+fn remote_served_image_echo(
+    captured: &CapturedIdentity,
+    served: &[oink_clipboard::dedupe::PngDigest],
+) -> Option<&'static str> {
+    if served.is_empty() {
+        return None;
+    }
+    if let Some((digest, dims)) = captured.single_image_file
+        && matches_served_image(digest, Some(dims), served)
+    {
+        return Some("remote-served-image-file");
+    }
+    let fingerprint = captured.fingerprint.as_ref()?;
+    let mut content = fingerprint
+        .entries
+        .iter()
+        .filter(|entry| entry.class != dedupe::DigestClass::Other)
+        .peekable();
+    content.peek()?;
+    content
+        .all(|entry| {
+            entry.class == dedupe::DigestClass::Image && matches_served_image(entry.digest, entry.dimensions, served)
+        })
+        .then_some("remote-served-image")
+}
 fn offer_clip(offer: &dto::ClipboardOffer) -> Option<ClipId> {
     offer
         .id()
@@ -286,10 +332,19 @@ fn offer_clip(offer: &dto::ClipboardOffer) -> Option<ClipId> {
 /// from the captured provider (it never leaves this device), then fingerprint
 /// local content when deduplication may compare it. Universal Clipboard
 /// content is promised by another device and is never read.
+#[cfg(all(test, debug_assertions))]
 fn captured_identity(
     captured: &mut Result<oink_clipboard::CapturedClipboard, oink_clipboard::ClipboardError>,
     known: &[ClipId],
     compare: bool,
+) -> Option<CapturedIdentity> {
+    captured_identity_with_served_images(captured, known, compare, false)
+}
+fn captured_identity_with_served_images(
+    captured: &mut Result<oink_clipboard::CapturedClipboard, oink_clipboard::ClipboardError>,
+    known: &[ClipId],
+    compare: bool,
+    has_served_images: bool,
 ) -> Option<CapturedIdentity> {
     let provider = captured.as_mut().ok()?.content.take()?;
     let marker = oink_clipboard::dedupe::read_marker(provider.as_ref())
@@ -300,6 +355,13 @@ fn captured_identity(
             let external = oink_clipboard::dedupe::external(&provider.inventory());
             let fingerprint =
                 (compare && marker.is_none()).then(|| oink_clipboard::dedupe::fingerprint(provider.as_ref(), external));
+            let single_image_file = if compare && marker.is_none() && has_served_images {
+                fingerprint
+                    .as_ref()
+                    .and_then(|fp| read_single_image_file(provider.as_ref(), fp))
+            } else {
+                None
+            };
             if let Ok(captured) = captured.as_mut() {
                 captured.content = Some(provider);
             }
@@ -307,6 +369,7 @@ fn captured_identity(
                 fingerprint,
                 external,
                 marker,
+                single_image_file,
             })
         }
         Err(error) => {
@@ -316,6 +379,50 @@ fn captured_identity(
             None
         }
     }
+}
+fn read_single_image_file(provider: &dyn Provider, fingerprint: &Fingerprint) -> Option<oink_clipboard::dedupe::PngDigest> {
+    use oink_clipboard::model::{ContentSize, NodeKind};
+    use oink_foundation::clipboard_dedupe::DigestClass;
+    use std::io::Read as _;
+    const MAX_PNG_FILE: usize = 16 * 1024 * 1024;
+    if !fingerprint
+        .entries
+        .iter()
+        .all(|entry| matches!(entry.class, DigestClass::File | DigestClass::Other))
+    {
+        return None;
+    }
+    let mut files = fingerprint.entries.iter().filter(|entry| entry.class == DigestClass::File);
+    let entry = files.next()?;
+    if files.next().is_some()
+        || entry.directory
+        || entry.size.is_some_and(|size| size > MAX_PNG_FILE as u64)
+        || !entry
+            .name
+            .as_deref()
+            .is_some_and(|name| name.to_ascii_lowercase().ends_with(".png"))
+    {
+        return None;
+    }
+    let namespace = provider.namespace()?;
+    let roots = namespace.roots();
+    if roots.len() != 1 || roots[0].kind != NodeKind::File {
+        return None;
+    }
+    let selected = namespace.select(roots[0].id).ok()?;
+    if matches!(selected.size, ContentSize::Known(size) if size > MAX_PNG_FILE as u64) {
+        return None;
+    }
+    let mut reader = namespace.open(selected.id, selected.version, 0).ok()?;
+    let mut bytes = Vec::new();
+    (&mut reader)
+        .take(MAX_PNG_FILE as u64 + 1)
+        .read_to_end(&mut bytes)
+        .ok()?;
+    if bytes.len() > MAX_PNG_FILE {
+        return None;
+    }
+    oink_clipboard::dedupe::png_digest(&bytes)
 }
 fn copy_event(id: Option<oink_clipboard::model::OfferId>, stage: oink_clipboard::copy_diagnostics::Stage, count: u64) {
     oink_clipboard::copy_diagnostics::event(
@@ -347,6 +454,13 @@ impl Task {
         }
         let known = self.known_clips();
         let compare = self.shared.settings.lock().unwrap().dedupe;
+        let has_served_images = self
+            .shared
+            .native_target
+            .lock()
+            .unwrap()
+            .as_ref()
+            .is_some_and(|(_, remote)| !remote.served_images().is_empty());
         let backend = self.backend.clone();
         let data = self.data_dir.clone();
         let tx = self.tx.clone();
@@ -355,7 +469,7 @@ impl Task {
             copy_event(None, oink_clipboard::copy_diagnostics::Stage::CaptureBegin, count);
             let started = Instant::now();
             let mut captured = backend.capture(&data);
-            let identity = captured_identity(&mut captured, &known, compare);
+            let identity = captured_identity_with_served_images(&mut captured, &known, compare, has_served_images);
             oink_clipboard::copy_diagnostics::event(
                 None,
                 oink_clipboard::copy_diagnostics::Stage::CaptureEnd,
@@ -543,10 +657,9 @@ impl Task {
             fingerprint: None,
             external: false,
             marker: None,
+            single_image_file: None,
         });
-        if let Some(base) = base
-            && self.duplicate(base, &captured_identity, &provider, native_key)
-        {
+        if self.duplicate(base, &captured_identity, &provider, native_key) {
             // Nothing new was announced: no publish interval to report.
             self.copy_report = None;
             return;
@@ -631,7 +744,7 @@ impl Task {
     /// native clipboard; if it cannot be, the change is announced normally.
     fn duplicate(
         &mut self,
-        base: EchoBase,
+        base: Option<EchoBase>,
         captured: &CapturedIdentity,
         provider: &Arc<dyn Provider>,
         native_key: Option<[u8; 32]>,
@@ -641,14 +754,20 @@ impl Task {
         } else {
             Source::Device(self.me)
         };
-        let base_clip = base.current.as_ref().and_then(|(_, offer)| offer_clip(offer));
+        let base_clip = base
+            .as_ref()
+            .and_then(|b| b.current.as_ref())
+            .and_then(|(_, offer)| offer_clip(offer));
         let (identity, current, comparison) = match captured.marker {
-            Some(clip) if base_clip == Some(clip) => (base.identity, base.current, "marker"),
+            Some(clip) if base_clip == Some(clip) => {
+                let base = base.expect("base_clip requires base");
+                (base.identity, base.current, "marker")
+            }
             Some(clip) => {
                 // An earlier clip of ours came back (a synchronizer delivering
                 // late, or a clipboard history): the clipboard is that clip
                 // again. Not announced; it cannot be rebound (its source is gone).
-                let Some(recent) = self.recent.iter().find(|recent| recent.clip == clip) else {
+                let Some(recent) = recent_marker_match(&self.recent, clip) else {
                     return false;
                 };
                 tracing::debug!(
@@ -667,24 +786,46 @@ impl Task {
                     tracing::trace!(direction = "local", "clipboard deduplication is off");
                     return false;
                 }
-                let Some(identity) = base.identity else {
-                    // Content Oink wrote is read lazily from its source device:
-                    // never read to compare. Protocol v1 offers carry no digests.
-                    tracing::trace!(direction = "local", new_source = ?source, "clipboard change not compared: previous content unknown");
+                let Some(base) = base else {
                     return false;
                 };
-                let Some(fingerprint) = &captured.fingerprint else {
-                    return false;
-                };
-                if let Err(fresh) = dedupe::echo(fingerprint, &identity) {
-                    if captured.external {
-                        tracing::debug!(direction = "local", new_source = ?source, comparison = ?fresh, "clipboard change not compared: Universal Clipboard content is not read");
-                    } else {
-                        tracing::trace!(direction = "local", new_source = ?source, current_source = ?identity.source, comparison = ?fresh, "clipboard change is a new copy");
+                match base.identity {
+                    Some(identity) => {
+                        let Some(fingerprint) = &captured.fingerprint else {
+                            return false;
+                        };
+                        if let Err(fresh) = dedupe::echo(fingerprint, &identity) {
+                            if captured.external {
+                                tracing::debug!(direction = "local", new_source = ?source, comparison = ?fresh, "clipboard change not compared: Universal Clipboard content is not read");
+                            } else {
+                                tracing::trace!(direction = "local", new_source = ?source, current_source = ?identity.source, comparison = ?fresh, "clipboard change is a new copy");
+                            }
+                            return false;
+                        }
+                        (Some(identity), base.current, "subset")
                     }
-                    return false;
+                    None => {
+                        let Some(served) = base_clip.and_then(|clip| {
+                            self.shared
+                                .native_target
+                                .lock()
+                                .unwrap()
+                                .as_ref()
+                                .filter(|(target_clip, _)| *target_clip == clip)
+                                .map(|(_, remote)| remote.served_images())
+                                .filter(|images| !images.is_empty())
+                        }) else {
+                            // Content Oink wrote is read lazily from its source device:
+                            // never read to compare. Protocol v1 offers carry no digests.
+                            tracing::trace!(direction = "local", new_source = ?source, "clipboard change not compared: previous content unknown");
+                            return false;
+                        };
+                        let Some(reason) = remote_served_image_echo(captured, &served) else {
+                            return false;
+                        };
+                        (None, base.current, reason)
+                    }
                 }
-                (Some(identity), base.current, "subset")
             }
         };
         let own = current.as_ref().is_some_and(|(origin, _)| *origin == self.me);

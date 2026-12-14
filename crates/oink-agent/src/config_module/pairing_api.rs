@@ -406,6 +406,9 @@ impl Owner {
             }
             return;
         };
+        if query.boot.is_some() {
+            return;
+        }
         match result {
             Ok(peer) => {
                 query.peer = Some(peer);
@@ -447,10 +450,20 @@ impl Owner {
         }
     }
     pub(crate) fn finish_queries(&mut self, device: DeviceId) {
-        let Some(peer) = self.peer_view(device) else { return };
-        let Some(boot) = self.selected_session(device).map(|(_, session)| session.peer_boot) else {
+        let Some((_, session)) = self.selected_session(device) else {
             return;
         };
+        if !self.state.roster().contains(device)
+            && session
+                .peer
+                .as_ref()
+                .and_then(|p| p.anchor().ok())
+                .is_some_and(|anchor| anchor == self.state.roster().anchor())
+        {
+            return;
+        }
+        let boot = session.peer_boot;
+        let Some(peer) = self.peer_view(device) else { return };
         for (id, query) in &mut self.queries {
             if query.peer == Some(device) && query.boot.is_none() && !query.released {
                 query.boot = Some(boot);

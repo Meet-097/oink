@@ -27,6 +27,18 @@ struct Packet {
     refresh: [u32; 2],
     scanline: i32,
 }
+fn path_uses_split_indices(p: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> bool {
+    if p.flags & windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
+        return true;
+    }
+    // SAFETY: both views of these initialized unions are u32.
+    let src = unsafe { p.sourceInfo.Anonymous.modeInfoIdx };
+    // SAFETY: both views of these initialized unions are u32.
+    let tgt = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
+    (src as usize >= mode_count && ((src >> 16) as usize) < mode_count)
+        || (tgt as usize >= mode_count && ((tgt >> 16) as usize) < mode_count)
+}
+#[cfg(test)]
 fn target_index(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
     // SAFETY: both views of this initialized union are u32.
     let v = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
@@ -36,19 +48,34 @@ fn target_index(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {
         v
     }
 }
+fn target_index_for(p: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> u32 {
+    // SAFETY: both views of this initialized union are u32.
+    let v = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
+    if path_uses_split_indices(p, mode_count) {
+        v >> 16
+    } else {
+        v
+    }
+}
+#[cfg(test)]
 fn desktop_index(p: &DISPLAYCONFIG_PATH_INFO) -> Option<u32> {
     // SAFETY: both views of this initialized union are u32.
     let v = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
     (p.flags & windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 && v & 0xffff != 0xffff)
         .then_some(v & 0xffff)
 }
+fn desktop_index_for(p: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> Option<u32> {
+    // SAFETY: both views of this initialized union are u32.
+    let v = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
+    (path_uses_split_indices(p, mode_count) && v & 0xffff != 0xffff).then_some(v & 0xffff)
+}
 fn invalid() -> DisplayError {
     crate::arrangement::ArrangementError::Changed.into()
 }
 impl Packet {
     fn capture(p: &DISPLAYCONFIG_PATH_INFO, modes: &[DISPLAYCONFIG_MODE_INFO]) -> Result<Self, DisplayError> {
-        let source = modes.get(source_index(p) as usize).ok_or_else(invalid)?;
-        let target = modes.get(target_index(p) as usize).ok_or_else(invalid)?;
+        let source = modes.get(source_index_for(p, modes.len()) as usize).ok_or_else(invalid)?;
+        let target = modes.get(target_index_for(p, modes.len()) as usize).ok_or_else(invalid)?;
         if source.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_SOURCE
             || target.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_TARGET
         {
@@ -62,7 +89,7 @@ impl Packet {
             )
         };
         let mut desktop_source = false;
-        let desktop = desktop_index(p)
+        let desktop = desktop_index_for(p, modes.len())
             .map(|idx| {
                 let m = modes.get(idx as usize).ok_or_else(invalid)?;
                 if m.infoType != DISPLAYCONFIG_MODE_INFO_TYPE_DESKTOP_IMAGE {
@@ -90,8 +117,9 @@ impl Packet {
             .transpose()?;
         // SAFETY: both signal-union representations are initialized u32 bitfields.
         let standard = unsafe { t.Anonymous.videoStandard };
+        let virtual_mode = path_uses_split_indices(p, modes.len());
         Ok(Self {
-            virtual_mode: p.flags & windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0,
+            virtual_mode,
             source: [
                 s.width.into(),
                 s.height.into(),
@@ -419,7 +447,10 @@ fn merge(snapshot: &mut Snapshot, store: &Store, available: &[DISPLAYCONFIG_PATH
         let source = source_id(&rebuilt);
         assigned.insert(preferred, source);
         reserved.insert(source);
-        snapshot.sources.insert(key.clone(), source_index(&rebuilt) as usize);
+        snapshot.sources.insert(
+            key.clone(),
+            source_index_for(&rebuilt, snapshot.modes.len()) as usize,
+        );
         let mut native = saved.native.clone();
         native.primary = false;
         native.mode = format!(
@@ -835,6 +866,21 @@ mod tests {
                 .unwrap()
                 .is_none()
         );
+    }
+    #[test]
+    fn split_mode_indices_without_virtual_flag_roundtrip_cleanly() {
+        let mut path = test_path();
+        path.flags = 1;
+        path.sourceInfo.Anonymous.modeInfoIdx = 0xffff;
+        path.targetInfo.Anonymous.modeInfoIdx = (1 << 16) | 2;
+        let modes = test_modes();
+        let packet = Packet::capture(&path, &modes).unwrap();
+        assert!(packet.virtual_mode);
+        let mut out = Vec::new();
+        let rebuilt = packet.append(path, &mut out).unwrap();
+        assert_eq!(source_index_for(&rebuilt, out.len()), 0);
+        assert_eq!(target_index_for(&rebuilt, out.len()), 1);
+        assert_eq!(desktop_index_for(&rebuilt, out.len()), Some(2));
     }
     #[test]
     fn oink_release_ack_keeps_hidden_preference_and_never_reclaims_external_disable() {

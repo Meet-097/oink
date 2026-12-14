@@ -539,6 +539,7 @@ pub(super) unsafe extern "system" fn fetch(info: *const CF_CALLBACK_INFO, _: *co
         total: 0,
         progress: AtomicU64::new(0),
         cancelled: AtomicBool::new(false),
+        followers: Mutex::default(),
     });
     let pending = Pending::register(
         &delivery,

@@ -261,7 +261,10 @@ fn ordinary_timeout_does_not_disconnect_or_consume_an_input_ack() {
     // Query entry can happen before send() returns and the owner records its
     // deadline. Advance time only after that owner reaches the post-send wait.
     fixture.waiting.recv_timeout(Duration::from_secs(3)).unwrap();
-    fixture.clock.store(150_001, Ordering::Release);
+    fixture.clock.store(
+        crate::owner::PIPE_IO_TIMEOUT.as_micros() as u64 + 1,
+        Ordering::Release,
+    );
     (fixture.wake)();
     assert_eq!(query.join().unwrap().unwrap_err().kind(), io::ErrorKind::TimedOut);
     let result = fixture.client.request(Command::Move { x: 1, y: 2 }, false, false);

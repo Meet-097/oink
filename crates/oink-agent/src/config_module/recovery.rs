@@ -50,7 +50,7 @@ impl Owner {
         self.lookups
             .insert(link, (source, Instant::now() + Duration::from_secs(10)));
         if !self.sessions[&link].ready {
-            self.sessions.get_mut(&link).unwrap().deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+            self.sessions.get_mut(&link).unwrap().arm_deadline(ADMISSION_TIMEOUT);
         }
         self.links.set_old_member_lane(link, true);
         self.migration(source, Some(target), api::MigrationPhase::ProofWaiting, None);
@@ -277,7 +277,7 @@ impl Owner {
                 // Staging accepts only a new, nonempty, contiguous chunk. A
                 // replay cannot extend an otherwise stalled admission lifetime.
                 if !self.sessions[&id].ready {
-                    self.sessions.get_mut(&id).unwrap().deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+                    self.sessions.get_mut(&id).unwrap().arm_deadline(ADMISSION_TIMEOUT);
                 }
                 if let Some(expected) = self.proof_expected.get_mut(&(id, digest)) {
                     expected.deadline = Instant::now() + Duration::from_secs(10);
@@ -446,7 +446,7 @@ impl Owner {
             return Err(v1::ErrorCode::LimitExceeded.into());
         }
         if !self.sessions[&link].ready {
-            self.sessions.get_mut(&link).unwrap().deadline = Some(Instant::now() + ADMISSION_TIMEOUT);
+            self.sessions.get_mut(&link).unwrap().arm_deadline(ADMISSION_TIMEOUT);
         }
         self.proof_expected.insert(
             key,

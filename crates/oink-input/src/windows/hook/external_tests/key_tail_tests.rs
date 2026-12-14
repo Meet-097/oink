@@ -962,3 +962,26 @@ fn forwarded_replacement_up_closes_the_local_native_physical_snapshot() {
         }
     )));
 }
+
+#[test]
+fn replacement_win_up_without_extended_flag_retires_local_physical_win() {
+    let (_fixture, r) = local_release_fixture();
+    // Physical LEFT_GUI DOWN (E0 5B, passed locally)
+    assert_eq!(deliver(0x5b, 0x5b, true, false, true), LRESULT(0));
+    // Synthetic Win UP from IME missing LLKHF_EXTENDED (extended=false, scanCode=0x5b)
+    assert_eq!(deliver(0x5b, 0x5b, false, true, false), LRESULT(0));
+    r.lock().unwrap().drain_outputs();
+    focus_remote(&mut r.lock().unwrap(), 20);
+    assert!(!r.lock().unwrap().drain_outputs().iter().any(|o| matches!(
+        o,
+        Output::Send {
+            msg: Packet::Input(InputMsg::Key {
+                code: KeyCode::LEFT_GUI,
+                ..
+            }),
+            ..
+        }
+    )));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_GUI.0)), Some(false));
+    assert!(!physical_keys().contains(&KeyCode::LEFT_GUI));
+}

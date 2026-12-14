@@ -41,6 +41,7 @@ struct Inner {
     representations: Mutex<HashMap<RepresentationId, Arc<memory::Bytes>>>,
     memory: Arc<memory::Budget>,
     received: Mutex<HashMap<RepresentationId, u64>>,
+    served_images: Mutex<Vec<crate::dedupe::PngDigest>>,
 }
 struct Slot {
     diagnostic: ReadContext,
@@ -204,7 +205,20 @@ impl Remote {
             receipt: Mutex::new(None),
             representations: Mutex::new(HashMap::new()),
             received: Mutex::default(),
+            served_images: Mutex::default(),
         })))
+    }
+    pub fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        let mut served = self.0.served_images.lock().unwrap();
+        if !served.contains(&digest) {
+            if served.len() >= 16 {
+                served.remove(0);
+            }
+            served.push(digest);
+        }
+    }
+    pub fn served_images(&self) -> Vec<crate::dedupe::PngDigest> {
+        self.0.served_images.lock().unwrap().clone()
     }
     pub fn set_demand(&self, demand: Demand) {
         *self.0.demand.lock().unwrap() = demand;
@@ -371,7 +385,17 @@ impl Remote {
                 }
                 if done.is_none() {
                     *done = Some(result.map(|bytes| {
-                        content.0.representations.lock().unwrap().insert(id, Arc::new(bytes));
+                        let stored = Arc::new(bytes);
+                        if stored.size <= 64 * 1024 * 1024
+                            && find(&content.0.inventory, id)
+                                .is_some_and(|rep| rep.standard == Some(crate::model::StandardFormat::Png))
+                            && let Ok(full) = read_all(&mut stored.reader())
+                            && full.starts_with(b"\x89PNG\r\n\x1a\n")
+                            && let Some(digest) = crate::dedupe::png_digest(&full)
+                        {
+                            content.record_served_image(digest);
+                        }
+                        content.0.representations.lock().unwrap().insert(id, stored);
                     }));
                 }
                 ready.ready.notify_all();
@@ -740,6 +764,9 @@ impl Provider for Remote {
     fn namespace(&self) -> Option<Arc<dyn namespace::Namespace>> {
         (!self.0.inventory.namespace_roots_for(self.0.target).is_empty())
             .then(|| Arc::new(self.clone()) as Arc<dyn namespace::Namespace>)
+    }
+    fn record_served_image(&self, digest: crate::dedupe::PngDigest) {
+        self.record_served_image(digest);
     }
 }
 // Uses the debug-only content fixture.

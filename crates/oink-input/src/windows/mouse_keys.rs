@@ -157,6 +157,41 @@ fn run(active: Arc<AtomicBool>, stop: Arc<AtomicBool>) {
 struct Native {
     marker: Option<PathBuf>,
 }
+
+#[link(name = "ntdll")]
+unsafe extern "system" {
+    fn RtlGetVersion(version: *mut OsVersionInfoW) -> i32;
+}
+
+#[repr(C)]
+struct OsVersionInfoW {
+    size: u32,
+    major: u32,
+    minor: u32,
+    build: u32,
+    platform: u32,
+    service_pack: [u16; 128],
+}
+
+fn windows_build_number() -> u32 {
+    static BUILD: OnceLock<u32> = OnceLock::new();
+    *BUILD.get_or_init(|| {
+        let mut info = OsVersionInfoW {
+            size: size_of::<OsVersionInfoW>() as u32,
+            major: 0,
+            minor: 0,
+            build: 0,
+            platform: 0,
+            service_pack: [0; 128],
+        };
+        // SAFETY: sized, initialized OS version structure lives through RtlGetVersion.
+        if unsafe { RtlGetVersion(&mut info) } >= 0 {
+            info.build
+        } else {
+            0
+        }
+    })
+}
 impl Native {
     fn new() -> Self {
         let mut session = 0;
@@ -244,6 +279,9 @@ impl System for Native {
     fn present(&self) -> bool {
         // SAFETY: read-only session metric.
         unsafe { GetSystemMetrics(SM_MOUSEPRESENT) != 0 }
+    }
+    fn reverse_replace_numbers(&self) -> bool {
+        windows_build_number() >= crate::mouse_keys::REVERSED_REPLACE_NUMBERS_BUILD
     }
     fn real_mouse(&self) -> bool {
         let mut count = 0;

@@ -1297,6 +1297,37 @@ async fn offline_removed_member_retains_the_signed_tombstone_before_forming_a_fr
 }
 
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn mutual_offline_removal_rotates_anchor_and_allows_repairing() {
+    let mut nodes = start(same_group(2)).await;
+    assert!(until(|| ready(&nodes)).await);
+    let old = nodes[0].group.applied().group;
+    nodes[1].group.stop().await;
+    nodes[1].links.stop().await;
+    nodes[0].group.remove_member(nodes[1].identity.id()).unwrap();
+    nodes[0].group.stop().await;
+    nodes[0].links.stop().await;
+    restart(&mut nodes[1]).await;
+    nodes[1].group.remove_member(nodes[0].identity.id()).unwrap();
+    restart(&mut nodes[0]).await;
+    let pair = request(&nodes[0], &nodes[1], [99; 16]).await;
+    assert_ne!(
+        nodes[0].group.applied().group,
+        old,
+        "initiator must rotate away from the mutually removed anchor"
+    );
+    assert_ne!(
+        nodes[1].group.applied().group,
+        old,
+        "responder must rotate away from the mutually removed anchor"
+    );
+    let code = accept(&nodes[0], &nodes[1], &pair).await;
+    submit(&nodes[1], &pair, 1, code);
+    complete(&nodes[0], &nodes[1], &pair).await;
+    assert!(until(|| ready(&nodes)).await);
+    stop(&nodes).await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn in_flight_old_group_frames_do_not_close_a_retired_member_lane() {
     let nodes = start(same_group(2)).await;
     assert!(until(|| ready(&nodes)).await);

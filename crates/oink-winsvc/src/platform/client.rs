@@ -10,6 +10,8 @@ use std::{
     time::Duration,
 };
 use windows_sys::Win32::{Storage::FileSystem::*, System::Pipes::*};
+const PIPE_WRITE_TIMEOUT: Duration = Duration::from_millis(500);
+
 #[derive(Clone, Debug)]
 pub struct ServiceStatus {
     pub pid: u32,
@@ -214,7 +216,7 @@ impl Transport for Endpoint {
         // SAFETY: zero-time test of the live owned write event.
         match unsafe { WaitForSingleObject(c.writer.event(), 0) } {
             WAIT_OBJECT_0 => {}
-            WAIT_TIMEOUT if started.elapsed() < Duration::from_millis(150) => return Ok(None),
+            WAIT_TIMEOUT if started.elapsed() < PIPE_WRITE_TIMEOUT => return Ok(None),
             WAIT_TIMEOUT => {
                 return Err(io::Error::new(
                     io::ErrorKind::TimedOut,
@@ -256,7 +258,7 @@ impl Transport for Endpoint {
             .as_ref()
             .and_then(|c| c.sending.map(|(_, at)| (c.writer.event(), at)));
         let timeout = write.map_or(timeout, |(_, at)| {
-            timeout.min(Duration::from_millis(150).saturating_sub(at.elapsed()))
+            timeout.min(PIPE_WRITE_TIMEOUT.saturating_sub(at.elapsed()))
         });
         let handles = [
             self.wake.handle(),
@@ -296,29 +298,56 @@ fn connect() -> io::Result<Connection> {
     if id == 0 || id == u32::MAX {
         return Err(denied());
     }
-    // Exact rights exclude FILE_CREATE_PIPE_INSTANCE; identification impersonation allows
-    // token identity inspection, never impersonation capable of acting as the user.
-    // SAFETY: local fixed pipe name, non-inherited handle, existing object only.
-    let pipe = Handle::new(unsafe {
-        CreateFileW(
-            if routed { prelogin_pipe_name(id) } else { pipe_name(id) }.as_ptr(),
-            FILE_READ_DATA
-                | FILE_WRITE_DATA
-                | FILE_READ_ATTRIBUTES
-                | FILE_WRITE_ATTRIBUTES
-                | READ_CONTROL
-                | SYNCHRONIZE,
-            0,
-            ptr::null(),
-            OPEN_EXISTING,
-            SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | FILE_FLAG_OVERLAPPED,
-            ptr::null_mut(),
-        )
-    })
-    .map_err(|e| {
-        let error = context(&format!("CreateFileW(input pipe target={id})"), e);
-        if routed { non_absence(error) } else { error }
-    })?;
+    let target_pipe = if routed {
+        prelogin_pipe_name(id)
+    } else {
+        pipe_name(id)
+    };
+    let pipe = {
+        let mut attempt = 0u8;
+        loop {
+            // Exact rights exclude FILE_CREATE_PIPE_INSTANCE; identification impersonation allows
+            // token identity inspection, never impersonation capable of acting as the user.
+            // SAFETY: local fixed pipe name, non-inherited handle, existing object only.
+            let opened = Handle::new(unsafe {
+                CreateFileW(
+                    target_pipe.as_ptr(),
+                    FILE_READ_DATA
+                        | FILE_WRITE_DATA
+                        | FILE_READ_ATTRIBUTES
+                        | FILE_WRITE_ATTRIBUTES
+                        | READ_CONTROL
+                        | SYNCHRONIZE,
+                    0,
+                    ptr::null(),
+                    OPEN_EXISTING,
+                    SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION | FILE_FLAG_OVERLAPPED,
+                    ptr::null_mut(),
+                )
+            });
+            match opened {
+                Ok(pipe) => break pipe,
+                Err(e) if attempt < 3 && e.raw_os_error() == Some(ERROR_PIPE_BUSY as i32) => {
+                    attempt += 1;
+                    // SAFETY: fixed NUL-terminated local pipe name and bounded timeout.
+                    if unsafe { WaitNamedPipeW(target_pipe.as_ptr(), 200) } == 0 {
+                        let wait_err = io::Error::last_os_error();
+                        let inner = if wait_err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) {
+                            wait_err
+                        } else {
+                            e
+                        };
+                        let error = context(&format!("CreateFileW(input pipe target={id})"), inner);
+                        return Err(if routed { non_absence(error) } else { error });
+                    }
+                }
+                Err(e) => {
+                    let error = context(&format!("CreateFileW(input pipe target={id})"), e);
+                    return Err(if routed { non_absence(error) } else { error });
+                }
+            }
+        }
+    };
     let mode = PIPE_READMODE_MESSAGE | PIPE_WAIT;
     // SAFETY: valid connected pipe; mode pointer exists for call duration.
     check(unsafe { SetNamedPipeHandleState(pipe.0, &mode, ptr::null(), ptr::null()) })

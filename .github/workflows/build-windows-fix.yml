@@ -64,7 +64,7 @@ jobs:
       - name: Build Windows x64 MSI package
         shell: bash
         run: |
-          python build-support/package.py --public-version --platform windows --sequence 7 --output-root "$RUNNER_TEMP/packages" --tool-cache "$RUNNER_TEMP/package-tools"
+          python build-support/package.py --public-version --platform windows --sequence 1 --output-root "$RUNNER_TEMP/packages" --tool-cache "$RUNNER_TEMP/package-tools"
       - name: Stage and verify MSI output
         shell: pwsh
         run: |
@@ -79,7 +79,8 @@ jobs:
           $payloadDir = Join-Path $msiDir 'payload'
           $dist = Join-Path $env:RUNNER_TEMP 'msi-dist'
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
-          $outMsi = Join-Path $dist 'Oink-0.3.7-fix-windows-x64.msi'
+          $identity = Get-Content 'packaging/identity.json' -Raw | ConvertFrom-Json
+          $outMsi = Join-Path $dist "Oink-$($identity.version)-fix-windows-x64.msi"
           Copy-Item -Path $msi.FullName -Destination $outMsi -Force
           Copy-Item -Path (Join-Path $msiDir 'SHA256SUMS') -Destination (Join-Path $dist 'SHA256SUMS') -Force
           Copy-Item -Path (Join-Path $msiDir 'release.json') -Destination (Join-Path $dist 'release.json') -Force

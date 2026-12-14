@@ -1,0 +1,48 @@
+name: Renew Self-Hosted Update Feed
+
+on:
+  workflow_dispatch:
+  schedule:
+    - cron: '17 3 * * 1'
+
+permissions:
+  contents: write
+
+concurrency:
+  group: self-hosted-feed-publish
+  cancel-in-progress: false
+
+jobs:
+  renew-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.14.1'
+      - name: Renew signed manifests on gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01: ${{ secrets.WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01)) {
+            Write-Host 'Skipping renewal: WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 secret not set'
+            exit 0
+          }
+          $siteDir = Join-Path $env:RUNNER_TEMP 'gh-pages'
+          if (Test-Path $siteDir) { Remove-Item -Path $siteDir -Recurse -Force }
+          $repoUrl = "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git"
+          git clone --branch gh-pages --single-branch $repoUrl $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "git clone gh-pages failed ($LASTEXITCODE)" }
+          node build-support/publish-self-hosted-feed.mjs --renew-only --site-dir $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "publish-self-hosted-feed.mjs --renew-only failed ($LASTEXITCODE)" }
+          git -C $siteDir config user.name 'github-actions[bot]'
+          git -C $siteDir config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C $siteDir add -A
+          git -C $siteDir commit -m "chore(feed): renew signed windows manifests"
+          if ($LASTEXITCODE -ne 0) { throw "git commit gh-pages failed ($LASTEXITCODE)" }
+          git -C $siteDir push origin gh-pages
+          if ($LASTEXITCODE -ne 0) { throw "git push gh-pages failed ($LASTEXITCODE)" }

@@ -3,7 +3,7 @@
   "name": "Oink",
   "bundle_id": "com.hachiwii.oink",
   "publisher": "Oink contributors",
-  "repository_org": "oinkvm",
+  "repository_org": "Meet-097",
   "macos_minimum": "14.2",
   "windows_minimum": "10.0",
   "minimumWindowsBuild": 17763,

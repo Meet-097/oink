@@ -51,7 +51,7 @@ pub(crate) fn feed_origin() -> &'static str {
     }
     #[cfg(not(feature = "test-feed"))]
     {
-        "https://updates.oink.hachiwii.com"
+        "https://meet-097.github.io/oink"
     }
 }
 

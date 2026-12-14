@@ -1,13 +1,13 @@
 {
   "schema": 1,
-  "repository": "oinkvm/oink",
+  "repository": "Meet-097/oink",
   "sources": [
-    "https://updates.oink.hachiwii.com"
+    "https://meet-097.github.io/oink"
   ],
   "windows": [
     {
       "epoch": "win-2026-01",
-      "public_key": "YMu4ZndkqkSwWzHCCKitKlhTqTn5R8l5puVV5w/on6k=",
+      "public_key": "EB8lSJ1rqQE0WPmGeyB3im+Q2+qpNQJNKDdWvwAKnK8=",
       "authenticode_spki_sha256": [],
       "channels": [
         "stable",

@@ -6,7 +6,7 @@ on:
   workflow_dispatch:
 
 permissions:
-  contents: read
+  contents: write
 
 concurrency:
   group: build-windows-fix-${{ github.ref }}
@@ -58,9 +58,12 @@ jobs:
       - name: Run unit tests and clippy on all fixed crates
         shell: bash
         run: |
-          cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc --lib -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent
+          cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc --lib -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update
           cargo test --locked --target x86_64-pc-windows-msvc -p oink-agent --test group_state_recovery
-          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -- -D warnings
+          cargo test --locked --target x86_64-pc-windows-msvc -p oink-update --test feed
+          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update -- -D warnings
+          npm ci
+          npm run -w apps/oink test
       - name: Build Windows x64 MSI package
         shell: bash
         run: |
@@ -81,7 +84,11 @@ jobs:
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $identity = Get-Content 'packaging/identity.json' -Raw | ConvertFrom-Json
           $outMsi = Join-Path $dist "Oink-$($identity.version)-fix-windows-x64.msi"
+          $canonicalMsi = Join-Path $dist $msi.Name
           Copy-Item -Path $msi.FullName -Destination $outMsi -Force
+          if ($canonicalMsi -ne $outMsi) {
+            Copy-Item -Path $msi.FullName -Destination $canonicalMsi -Force
+          }
           Copy-Item -Path (Join-Path $msiDir 'SHA256SUMS') -Destination (Join-Path $dist 'SHA256SUMS') -Force
           Copy-Item -Path (Join-Path $msiDir 'release.json') -Destination (Join-Path $dist 'release.json') -Force
           foreach ($exe in @('oink.exe', 'oink-service.exe', 'oink-agent.exe')) {
@@ -98,9 +105,56 @@ jobs:
           $item = Get-Item $outMsi
           $hash = (Get-FileHash -Path $outMsi -Algorithm SHA256).Hash
           Write-Host "MSI_STAGED: $($item.Name) -> $($item.Length) bytes -> SHA256 $hash"
+          Write-Host "CANONICAL_MSI: $($msi.Name)"
           Write-Host "SHA256SUMS: $(Get-Content (Join-Path $dist 'SHA256SUMS') -Raw)"
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4
         with:
           name: oink-windows-x64-msi
           path: ${{ runner.temp }}/msi-dist/*
           if-no-files-found: error
+      - name: Publish GitHub Release and signed Windows update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01: ${{ secrets.WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01)) {
+            Write-Host 'Skipping release and feed publish: WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 secret not set'
+            exit 0
+          }
+          $dist = Join-Path $env:RUNNER_TEMP 'msi-dist'
+          $relPath = Join-Path $dist 'release.json'
+          $shaPath = Join-Path $dist 'SHA256SUMS'
+          $rel = Get-Content -Path $relPath -Raw | ConvertFrom-Json
+          $assetName = $rel.artifacts[0].name
+          $canonicalMsi = Join-Path $dist $assetName
+          if (-not (Test-Path $canonicalMsi)) {
+            throw "Missing canonical MSI: $canonicalMsi"
+          }
+          $tag = "v$($rel.version)-b$($rel.build)"
+          $title = "Oink v$($rel.version) (build $($rel.build))"
+          $notes = "Custom $($env:GITHUB_REPOSITORY) Windows build $($rel.version) (build $($rel.build))."
+          gh release view $tag --repo $env:GITHUB_REPOSITORY *>$null
+          if ($LASTEXITCODE -eq 0) {
+            gh release upload $tag $canonicalMsi $shaPath $relPath --repo $env:GITHUB_REPOSITORY --clobber
+            if ($LASTEXITCODE -ne 0) { throw "gh release upload failed ($LASTEXITCODE)" }
+          } else {
+            gh release create $tag $canonicalMsi $shaPath $relPath --repo $env:GITHUB_REPOSITORY --title $title --notes $notes --latest
+            if ($LASTEXITCODE -ne 0) { throw "gh release create failed ($LASTEXITCODE)" }
+          }
+
+          $siteDir = Join-Path $env:RUNNER_TEMP 'gh-pages'
+          if (Test-Path $siteDir) { Remove-Item -Path $siteDir -Recurse -Force }
+          $repoUrl = "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git"
+          git clone --branch gh-pages --single-branch $repoUrl $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "git clone gh-pages failed ($LASTEXITCODE)" }
+          node build-support/publish-self-hosted-feed.mjs --release-json $relPath --msi $canonicalMsi --tag $tag --repo $env:GITHUB_REPOSITORY --site-dir $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "publish-self-hosted-feed.mjs failed ($LASTEXITCODE)" }
+          git -C $siteDir config user.name 'github-actions[bot]'
+          git -C $siteDir config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C $siteDir add -A
+          git -C $siteDir commit -m "chore(feed): publish $tag windows feed"
+          if ($LASTEXITCODE -ne 0) { throw "git commit gh-pages failed ($LASTEXITCODE)" }
+          git -C $siteDir push origin gh-pages
+          if ($LASTEXITCODE -ne 0) { throw "git push gh-pages failed ($LASTEXITCODE)" }

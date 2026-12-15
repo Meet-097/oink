@@ -195,15 +195,15 @@
     {
       "id": "asset:oink-128x128.png@eda0a4a95f2d",
       "name": "Oink 128x128.png",
-      "version": "eda0a4a95f2d04df738fc91225899f766783fce6e1678b996c5a915890a14437",
+      "version": "e47df98ea3c113789883f95bdafee21af18427f0ff714408f916e6a0d3923d05",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:eda0a4a95f2d04df738fc91225899f766783fce6e1678b996c5a915890a14437"
+        "integrity": "sha256:e47df98ea3c113789883f95bdafee21af18427f0ff714408f916e6a0d3923d05"
       },
       "path": "apps/oink/src-tauri/icons/128x128.png",
-      "sha256": "eda0a4a95f2d04df738fc91225899f766783fce6e1678b996c5a915890a14437",
+      "sha256": "e47df98ea3c113789883f95bdafee21af18427f0ff714408f916e6a0d3923d05",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -231,15 +231,15 @@
     {
       "id": "asset:oink-128x128@2x.png@ba7ddbb5b2eb",
       "name": "Oink 128x128@2x.png",
-      "version": "ba7ddbb5b2ebc7aed37bc97d6d129198ab29d4137c96ab0b3c6b2cb456c09882",
+      "version": "015444849835eb2d11e5bff77ad466d2602d0b2d5114cfb1fe194e814deace81",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:ba7ddbb5b2ebc7aed37bc97d6d129198ab29d4137c96ab0b3c6b2cb456c09882"
+        "integrity": "sha256:015444849835eb2d11e5bff77ad466d2602d0b2d5114cfb1fe194e814deace81"
       },
       "path": "apps/oink/src-tauri/icons/128x128@2x.png",
-      "sha256": "ba7ddbb5b2ebc7aed37bc97d6d129198ab29d4137c96ab0b3c6b2cb456c09882",
+      "sha256": "015444849835eb2d11e5bff77ad466d2602d0b2d5114cfb1fe194e814deace81",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -267,15 +267,15 @@
     {
       "id": "asset:oink-32x32.png@7cf66c32c73a",
       "name": "Oink 32x32.png",
-      "version": "7cf66c32c73ad384449fd6339c3cb5f90b3ac5ff32fc790859a0c0696068ab4d",
+      "version": "b7e5af12d1fa89a9e543cf25ea485e1049d656a24c647d17dd661f9b34347bd4",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:7cf66c32c73ad384449fd6339c3cb5f90b3ac5ff32fc790859a0c0696068ab4d"
+        "integrity": "sha256:b7e5af12d1fa89a9e543cf25ea485e1049d656a24c647d17dd661f9b34347bd4"
       },
       "path": "apps/oink/src-tauri/icons/32x32.png",
-      "sha256": "7cf66c32c73ad384449fd6339c3cb5f90b3ac5ff32fc790859a0c0696068ab4d",
+      "sha256": "b7e5af12d1fa89a9e543cf25ea485e1049d656a24c647d17dd661f9b34347bd4",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -338,15 +338,15 @@
     {
       "id": "asset:oink-icon.ico@7c3e4114d20f",
       "name": "Oink icon.ico",
-      "version": "7c3e4114d20fdd95d24ea4c4c8d0402e5aa8459687c8d6518d5faeeebe5e4e6c",
+      "version": "9ea9b1ca83a422b3c2a8ac8587beccf39adbbc31f7c304afe4f4ffcf4d5f5ae9",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:7c3e4114d20fdd95d24ea4c4c8d0402e5aa8459687c8d6518d5faeeebe5e4e6c"
+        "integrity": "sha256:9ea9b1ca83a422b3c2a8ac8587beccf39adbbc31f7c304afe4f4ffcf4d5f5ae9"
       },
       "path": "apps/oink/src-tauri/icons/icon.ico",
-      "sha256": "7c3e4114d20fdd95d24ea4c4c8d0402e5aa8459687c8d6518d5faeeebe5e4e6c",
+      "sha256": "9ea9b1ca83a422b3c2a8ac8587beccf39adbbc31f7c304afe4f4ffcf4d5f5ae9",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -372,15 +372,15 @@
     {
       "id": "asset:oink-icon.png@277c823c8de1",
       "name": "Oink icon.png",
-      "version": "277c823c8de14308948f1213d18daf8320e473a4b303a27a57b4683e75fa4d4f",
+      "version": "3159c3838c5c215832cb4c1c968171573fedbcbda1a273d2481e611641aa3985",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:277c823c8de14308948f1213d18daf8320e473a4b303a27a57b4683e75fa4d4f"
+        "integrity": "sha256:3159c3838c5c215832cb4c1c968171573fedbcbda1a273d2481e611641aa3985"
       },
       "path": "apps/oink/src-tauri/icons/icon.png",
-      "sha256": "277c823c8de14308948f1213d18daf8320e473a4b303a27a57b4683e75fa4d4f",
+      "sha256": "3159c3838c5c215832cb4c1c968171573fedbcbda1a273d2481e611641aa3985",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -478,15 +478,15 @@
     {
       "id": "asset:installer-background.bmp@905cb8a436c0",
       "name": "Oink installer installer-background.bmp",
-      "version": "905cb8a436c0c93a77ff7111ecb023fdbf72886dbdab50d4897faefd81225ddd",
+      "version": "db2ce143727e5d6326078bb43194578a7dc0704e41aef26a2f42fd26f0cc3302",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:905cb8a436c0c93a77ff7111ecb023fdbf72886dbdab50d4897faefd81225ddd"
+        "integrity": "sha256:db2ce143727e5d6326078bb43194578a7dc0704e41aef26a2f42fd26f0cc3302"
       },
       "path": "packaging/windows/installer-background.bmp",
-      "sha256": "905cb8a436c0c93a77ff7111ecb023fdbf72886dbdab50d4897faefd81225ddd",
+      "sha256": "db2ce143727e5d6326078bb43194578a7dc0704e41aef26a2f42fd26f0cc3302",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -512,15 +512,15 @@
     {
       "id": "asset:installer-background.svg@ebf10348c537",
       "name": "Oink installer installer-background.svg",
-      "version": "ebf10348c5372535a3cf60974d28199a8477bee673cc6b6548c4fbda299fa001",
+      "version": "8feefa8cbe77f2f31b0eedbff8c872c2ca25683bff976f918b3b44d9831f6bfb",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:ebf10348c5372535a3cf60974d28199a8477bee673cc6b6548c4fbda299fa001"
+        "integrity": "sha256:8feefa8cbe77f2f31b0eedbff8c872c2ca25683bff976f918b3b44d9831f6bfb"
       },
       "path": "packaging/windows/installer-background.svg",
-      "sha256": "ebf10348c5372535a3cf60974d28199a8477bee673cc6b6548c4fbda299fa001",
+      "sha256": "8feefa8cbe77f2f31b0eedbff8c872c2ca25683bff976f918b3b44d9831f6bfb",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -546,15 +546,15 @@
     {
       "id": "asset:installer-banner.bmp@131214c60366",
       "name": "Oink installer installer-banner.bmp",
-      "version": "131214c6036605d217f196a26afe858db3ca0032b1b9bf8d9a29c5887be7b03d",
+      "version": "acd852d8230cd9e528e674fd890f8215fd3cb5bd6d21076c92f100310b4f4b36",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:131214c6036605d217f196a26afe858db3ca0032b1b9bf8d9a29c5887be7b03d"
+        "integrity": "sha256:acd852d8230cd9e528e674fd890f8215fd3cb5bd6d21076c92f100310b4f4b36"
       },
       "path": "packaging/windows/installer-banner.bmp",
-      "sha256": "131214c6036605d217f196a26afe858db3ca0032b1b9bf8d9a29c5887be7b03d",
+      "sha256": "acd852d8230cd9e528e674fd890f8215fd3cb5bd6d21076c92f100310b4f4b36",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -580,15 +580,15 @@
     {
       "id": "asset:installer-banner.svg@682e631d1cd8",
       "name": "Oink installer installer-banner.svg",
-      "version": "682e631d1cd840d935980bd1de400f1147e5e1b4823e3cef6939ca35e0d14b90",
+      "version": "4bd42d5c89e95459a9972cd4932e3278f25167326224fa9fa3e8fb4d19467744",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:682e631d1cd840d935980bd1de400f1147e5e1b4823e3cef6939ca35e0d14b90"
+        "integrity": "sha256:4bd42d5c89e95459a9972cd4932e3278f25167326224fa9fa3e8fb4d19467744"
       },
       "path": "packaging/windows/installer-banner.svg",
-      "sha256": "682e631d1cd840d935980bd1de400f1147e5e1b4823e3cef6939ca35e0d14b90",
+      "sha256": "4bd42d5c89e95459a9972cd4932e3278f25167326224fa9fa3e8fb4d19467744",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -614,15 +614,15 @@
     {
       "id": "asset:oink-appicon-macos.svg@9525b7b68a09",
       "name": "Oink appicon-macos.svg",
-      "version": "9525b7b68a097d79e387ee75a2940b0620a6404e6394405b1bcbf798f6f971c3",
+      "version": "94d0e83ae448d14beff89ee46a0e8e29d8101696b2f42a1b1f7df1f28e97442b",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:9525b7b68a097d79e387ee75a2940b0620a6404e6394405b1bcbf798f6f971c3"
+        "integrity": "sha256:94d0e83ae448d14beff89ee46a0e8e29d8101696b2f42a1b1f7df1f28e97442b"
       },
       "path": "apps/oink/src-tauri/icons/appicon-macos.svg",
-      "sha256": "9525b7b68a097d79e387ee75a2940b0620a6404e6394405b1bcbf798f6f971c3",
+      "sha256": "94d0e83ae448d14beff89ee46a0e8e29d8101696b2f42a1b1f7df1f28e97442b",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,
@@ -649,15 +649,15 @@
     {
       "id": "asset:oink-appicon-windows.svg@91200bbc33cd",
       "name": "Oink appicon-windows.svg",
-      "version": "91200bbc33cd85eb6cd3b89dc5a9439ed996d653e226ad2a7c3e04d72a3d1a63",
+      "version": "b3eb78e2fa749f45221641863d266517151e3244bfd275d5b2679fcf4734453c",
       "ecosystem": "asset",
       "repository": "https://github.com/oinkvm/oink",
       "source": {
         "url": "https://github.com/oinkvm/oink",
-        "integrity": "sha256:91200bbc33cd85eb6cd3b89dc5a9439ed996d653e226ad2a7c3e04d72a3d1a63"
+        "integrity": "sha256:b3eb78e2fa749f45221641863d266517151e3244bfd275d5b2679fcf4734453c"
       },
       "path": "apps/oink/src-tauri/icons/appicon-windows.svg",
-      "sha256": "91200bbc33cd85eb6cd3b89dc5a9439ed996d653e226ad2a7c3e04d72a3d1a63",
+      "sha256": "b3eb78e2fa749f45221641863d266517151e3244bfd275d5b2679fcf4734453c",
       "licenseExpression": "GPL-3.0-only",
       "selectedLicense": "GPL-3.0-only",
       "modified": false,

@@ -13,8 +13,11 @@ def elements(root, name):
     return [node for node in root.iter() if node.tag.rsplit('}', 1)[-1] == name]
 
 
-def verify_install_ui(tables):
+def verify_install_ui(tables, identity=None):
     source = Path(__file__).resolve().parent
+    if identity is None:
+        identity = json.loads((source.parents[1] / 'packaging/identity.json').read_text())
+    product_name = identity['name']
     binary = dict(tables.get('Binary', []))
     for name, asset in [('WixUI_Bmp_Dialog', 'installer-background.bmp'), ('WixUI_Bmp_Banner', 'installer-banner.bmp')]:
         if binary.get(name) != hashlib.sha256((source / asset).read_bytes()).hexdigest():
@@ -58,7 +61,7 @@ def verify_install_ui(tables):
             'Additional terms under GNU GPL' not in license_text[9]):
         raise RuntimeError('MSI license must be complete visible RTF in a readable scrollable viewport')
     row = controls.get(('OinkExitDlg', 'LaunchChoice'))
-    if not row or row[2] != 'CheckBox' or row[8:10] != ['OinkLaunch', 'Launch Oink'] or properties.get('OinkLaunch') != '1':
+    if not row or row[2] != 'CheckBox' or row[8:10] != ['OinkLaunch', f'Launch {product_name}'] or properties.get('OinkLaunch') != '1':
         raise RuntimeError('MSI launch choice must default checked')
     if ['OinkExitDlg', 'LaunchChoice', 'Show', 'UILevel = 5 AND NOT Installed AND NOT REMOVE AND NOT WIX_UPGRADE_DETECTED'] not in tables.get('ControlCondition', []):
         raise RuntimeError('MSI launch choice must only appear after a successful full-UI fresh install')
@@ -70,7 +73,7 @@ def verify_install_ui(tables):
     # Launch at login also enables the machine-level pre-login backend, written
     # by the elevated transaction: the choice is made before it, not at Finish.
     login_control = controls.get(('OinkWelcomeDlg', 'LoginChoice'))
-    if not login_control or login_control[2] != 'CheckBox' or login_control[8:10] != ['OinkLogin', 'Start Oink when I sign in']:
+    if not login_control or login_control[2] != 'CheckBox' or login_control[8:10] != ['OinkLogin', f'Start {product_name} when I sign in']:
         raise RuntimeError('MSI login choice belongs on the welcome/license page')
     if ('OINK_START_AT_LOGIN' not in properties.get('SecureCustomProperties', '').split(';') or
             'OINK_START_AT_LOGIN' in properties or 'OinkLogin' in properties):
@@ -115,7 +118,7 @@ def verify_install_ui(tables):
         if expected not in events:
             raise RuntimeError('MSI Finish must refresh its result and show the owned warning before closing')
     warning = controls.get(('OinkFinishWarningDlg', 'Description'))
-    if not warning or 'Open Oink from the Start menu' not in warning[9]:
+    if not warning or f'Open {product_name} from the Start menu' not in warning[9]:
         raise RuntimeError('MSI Finish failure dialog must explain how to launch and check login choices')
     default = next((row for row in tables.get('InstallUISequence', []) if row[0] == 'DefaultDesktopChoice'), None)
     if (actions.get('DefaultDesktopChoice', [])[1:4] != ['51', 'OINK_DESKTOP_SHORTCUT', '1'] or
@@ -297,8 +300,9 @@ def verify_msi(manifest, extracted, identity, tables):
         if (rule.get('Program') != f'[#{ui_id}]' or rule.get('Profile') != 'all' or
                 rule.get('Scope') != 'any' or rule.get('Outbound', 'no') != 'no'):
             raise RuntimeError('MSI firewall rules must target oink.exe on all profiles')
-        if rule.get('Protocol') == 'tcp' and (rule.get('Name') != 'Oink - Bulk transfer (TCP)' or
-                rule.get('Description') != 'Oink - Bulk transfer (TCP)'):
+        expected_tcp = f"{identity['name']} - Bulk transfer (TCP)"
+        if rule.get('Protocol') == 'tcp' and (rule.get('Name') != expected_tcp or
+                rule.get('Description') != expected_tcp):
             raise RuntimeError('MSI TCP rule is not the bulk-transfer rule')
     permissions = tables.get('MsiLockPermissionsEx', [])
     folders = tables.get('CreateFolder', [])
@@ -328,5 +332,5 @@ def verify_msi(manifest, extracted, identity, tables):
     if report['source_tree_sha256'] != record['source_tree_sha256'] or report['images'] != expected:
         raise RuntimeError('MSI crash report manifest differs from shipped images')
     verify_registration(tables, record, identity)
-    verify_install_ui(tables)
+    verify_install_ui(tables, identity)
     return components

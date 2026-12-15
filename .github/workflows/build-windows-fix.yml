@@ -2,7 +2,7 @@ name: Build Windows Fix
 
 on:
   push:
-    branches: [fix/stuck-modifier-and-pipe-timeout]
+    branches: [main]
   workflow_dispatch:
 
 permissions:
@@ -55,15 +55,17 @@ jobs:
           if ! cargo about --version 2>/dev/null | grep -q '0.9.2$'; then
             cargo install cargo-about --version 0.9.2 --locked --features cli
           fi
-      - name: Run unit tests and clippy on all fixed crates
+      - name: Run frontend, packaging, unit tests, and clippy on all fixed crates
         shell: bash
         run: |
-          cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc --lib -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update
-          cargo test --locked --target x86_64-pc-windows-msvc -p oink-agent --test group_state_recovery
-          cargo test --locked --target x86_64-pc-windows-msvc -p oink-update --test feed
-          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update -- -D warnings
           npm ci
           npm run -w apps/oink test
+          npm run -w apps/oink build
+          python -m unittest packaging/tests/test_windows_content.py
+          cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc --lib -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update -p oink-ui
+          cargo test --locked --target x86_64-pc-windows-msvc -p oink-agent --test group_state_recovery
+          cargo test --locked --target x86_64-pc-windows-msvc -p oink-update --test feed
+          cargo clippy --locked --target x86_64-pc-windows-msvc --all-targets -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update -p oink-ui -- -D warnings
       - name: Build Windows x64 MSI package
         shell: bash
         run: |
@@ -83,7 +85,7 @@ jobs:
           $dist = Join-Path $env:RUNNER_TEMP 'msi-dist'
           New-Item -ItemType Directory -Path $dist -Force | Out-Null
           $identity = Get-Content 'packaging/identity.json' -Raw | ConvertFrom-Json
-          $outMsi = Join-Path $dist "Oink-$($identity.version)-fix-windows-x64.msi"
+          $outMsi = Join-Path $dist "$($identity.name)-$($identity.version)-fix-windows-x64.msi"
           $canonicalMsi = Join-Path $dist $msi.Name
           Copy-Item -Path $msi.FullName -Destination $outMsi -Force
           if ($canonicalMsi -ne $outMsi) {
@@ -133,7 +135,7 @@ jobs:
             throw "Missing canonical MSI: $canonicalMsi"
           }
           $tag = "v$($rel.version)-b$($rel.build)"
-          $title = "Oink v$($rel.version) (build $($rel.build))"
+          $title = "Mink v$($rel.version) (build $($rel.build))"
           $notes = "Custom $($env:GITHUB_REPOSITORY) Windows build $($rel.version) (build $($rel.build))."
           gh release view $tag --repo $env:GITHUB_REPOSITORY *>$null
           if ($LASTEXITCODE -eq 0) {

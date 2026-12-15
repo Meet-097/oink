@@ -85,10 +85,10 @@ export function OnboardingPermissions({ preferences, perms, onGrant, onOpenSetti
         <div className="ob-col">
           <h1 className="ob-title ob-in">{tr('授予必要的系统权限')}</h1>
           <p className="ob-sub ob-in" style={{ '--d': '.05s' } as CSSProperties}>
-            {tr('Oink 需要依靠系统权限来实现共享功能，缺少权限会影响部分功能可用性。')}
+            {tr('Mink 需要依靠系统权限来实现共享功能，缺少权限会影响部分功能可用性。')}
           </p>
           <Group className="ob-perms__card ob-in" style={{ '--d': '.1s' } as CSSProperties}>
-            <PermissionRow className="ob-perms__row" label={tr('开机自动启动')} description={tr('开机后静默启动 Oink')}>
+            <PermissionRow className="ob-perms__row" label={tr('开机自动启动')} description={tr('开机后静默启动 Mink')}>
               <Switch aria-label={tr('开机自动启动')} checked={launch ?? false} disabled={launch === null || saving || preferences.launchStatus?.state === 'unavailable'} onChange={value => { touched.current = true; setLaunch(value); }} />
             </PermissionRow>
             {PERMS.filter(p => perms[p.id] !== 'not_required').map(p => (

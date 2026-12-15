@@ -1,7 +1,7 @@
 <?xml version='1.0' encoding='utf-8'?>
 <artifact-configuration xmlns="http://signpath.io/artifact-configuration/v1">
   <zip-file>
-    <msi-file path="Oink-*-windows-x64.msi">
+    <msi-file path="Mink-*-windows-x64.msi">
       <directory path="application/Oink">
         <pe-file path="oink.exe">
           <authenticode-sign />

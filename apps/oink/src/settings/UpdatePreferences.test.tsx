@@ -56,10 +56,10 @@ it('the button loads and is disabled while checking, with no inline text',async(
   expect(result()).toBe('');
   expect(document.body.textContent).not.toContain('Checking');
 });
-it('an up-to-date check shows Oink is up to date without a dialog',async()=>{
+it('an up-to-date check shows Mink is up to date without a dialog',async()=>{
   check(status);await start();
   act(()=>publish(checked));
-  expect(result()).toBe('Oink is up to date');
+  expect(result()).toBe('Mink is up to date');
   expect(button().getAttribute('aria-busy')).toBeNull();
   expect(button()).toHaveProperty('disabled',false);
   expect(mock.openDialog).not.toHaveBeenCalled();
@@ -68,13 +68,13 @@ it('an up-to-date check shows Oink is up to date without a dialog',async()=>{
 it('the result is cleared when Settings closes or remounts',async()=>{
   const view=check(status);await start();
   act(()=>publish(checked));
-  expect(result()).toBe('Oink is up to date');
+  expect(result()).toBe('Mink is up to date');
   act(()=>setOpen(false));
   expect(result()).toBe('');
   act(()=>setOpen(true));
   expect(result()).toBe('');
   mock.update.mockClear();await start();act(()=>publish(checked));
-  expect(result()).toBe('Oink is up to date');
+  expect(result()).toBe('Mink is up to date');
   view.unmount();
   check(checked);
   expect(result()).toBe('');

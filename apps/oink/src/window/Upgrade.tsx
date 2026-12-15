@@ -58,7 +58,7 @@ function useUpdateCommand() {
   return {pending,send,failed,reason};
 }
 const inProgress=(phase:UpdatePhase|undefined)=>phase==='downloading'||phase==='verifying';
-const dialogTitle=(candidate:UpdateStatus['candidate']|undefined)=>candidate?tr('升级到 {0}', candidate.version):tr('更新 Oink');
+const dialogTitle=(candidate:UpdateStatus['candidate']|undefined)=>candidate?tr('升级到 {0}', candidate.version):tr('更新 Mink');
 
 // Verification (Sparkle extraction) reports its own progress from zero; the
 // download is complete by then, so the bar stays full until Ready.
@@ -88,11 +88,11 @@ const localErrors:Partial<Record<UpdateError,MessageKey>>={
   not_configured:'此版本未启用在线更新。请拖入本地安装包或前往发布页面下载安装。',
   metadata:'更新请求或安装包元数据无效。请重新拖入安装包。',
   busy:'无法准备安装。请确认系统集成可用且没有其他安装程序运行，然后重试。',
-  wrong_product:'此安装包不是 Oink。',wrong_architecture:'此安装包不支持这台设备的架构。',downgrade:'无法降级。请使用相同或更新的版本和构建。',
+  wrong_product:'此安装包不是 Mink。',wrong_architecture:'此安装包不支持这台设备的架构。',downgrade:'无法降级。请使用相同或更新的版本和构建。',
   package_unavailable:'无法读取或下载此安装包。请检查源设备和文件提供服务是否可用。',
-  verification_timeout:'安装包验证超时。Oink 仍在运行，请重试。',
+  verification_timeout:'安装包验证超时。Mink 仍在运行，请重试。',
   corrupt_package:'安装包已损坏或不完整。',signature:'安装包签名无效或签名者不受信任。',not_notarized:'此 Mac 应用尚未通过 Apple 公证。',
-  not_writable:'无法在无本机授权的情况下替换此位置的 Oink。',elevation:'管理员授权已取消或失败，Oink 仍在运行。',
+  not_writable:'无法在无本机授权的情况下替换此位置的 Mink。',elevation:'管理员授权已取消或失败，Mink 仍在运行。',
 };
 
 const RELEASES='https://github.com/Meet-097/oink/releases';
@@ -188,7 +188,7 @@ export function UpgradeDialog({container}:{container:HTMLElement|null}) {
       {notice&&<p className="upgrade-notice">{notice}</p>}
       {update?.candidate?.notes&&<ul className="upgrade-notes">{releaseNotesForLanguage(update.candidate.notes,language).split('\n').filter(line=>line.trim()).map((line,i)=><li key={i}>{line}</li>)}</ul>}
     </div>}
-    {localPackage&&ready&&boot?.platform==='windows'&&<p>{tr('Oink 无法验证此本地 Windows 安装包的发布者。请仅在信任此文件时继续。')}</p>}
-    {ready&&<p>{tr('安装会立即中断输入、音频和文件共享，并重启 Oink。')}</p>}
+    {localPackage&&ready&&boot?.platform==='windows'&&<p>{tr('Mink 无法验证此本地 Windows 安装包的发布者。请仅在信任此文件时继续。')}</p>}
+    {ready&&<p>{tr('安装会立即中断输入、音频和文件共享，并重启 Mink。')}</p>}
   </Dialog>;
 }

@@ -51,7 +51,7 @@ export const SECTIONS: SectionMeta[] = [
             { id: 'launchAtLogin', get label() {
                     return tr('开机自动启动');
                 }, get desc() {
-                    return tr('登录系统后自动打开 Oink，在后台保持连接');
+                    return tr('登录系统后自动打开 Mink，在后台保持连接');
                 }, get keywords() { return tr('登录 启动项 自启'); } },
             {
                 id: 'showInMenuBar', label: (p) => (p === 'mac' ? tr('在菜单栏展示') : tr('在系统托盘展示')),
@@ -73,12 +73,12 @@ export const SECTIONS: SectionMeta[] = [
             { id: 'confirmQuit', get label() {
                     return tr('退出前确认');
                 }, get desc() {
-                    return tr('从主界面退出 Oink 时二次确认');
+                    return tr('从主界面退出 Mink 时二次确认');
                 }, get keywords() { return tr('退出 关闭 确认 在退出前确认 退出前确认'); } },
             { id: 'escStop', get label() {
                     return tr('长按 Esc 5 秒暂停设备组共享');
                 }, get desc() {
-                    return tr('Oink 故障或找不到指针时，强制暂停共享');
+                    return tr('Mink 故障或找不到指针时，强制暂停共享');
                 }, get keywords() { return tr('esc 紧急 暂停 停止 全组 设备组 长按 Esc 5 秒暂停全组共享'); } },
             { id: 'blocklist', get label() {
                     return tr('屏蔽名单');
@@ -91,11 +91,11 @@ export const SECTIONS: SectionMeta[] = [
             { id: 'updates', get label() { return tr('自动检查更新'); }, get desc() { return tr('在后台定时检查新版本并提示升级'); }, get keywords() { return tr('版本 更新 升级 检查 自动 后台 软件更新'); } },
             { id: 'updateChannel', get label() { return tr('更新频道'); }, get desc() { return tr('测试版会更早收到新版本，可能不够稳定'); }, get keywords() { return tr('频道 更新 测试 beta 正式 稳定'); } },
             { id: 'about', get label() {
-                    return tr('关于 Oink');
+                    return tr('关于 Mink');
                 }, get desc() {
                     return tr('版本、项目主页、开源软件引用');
                 }, get keywords() { return tr('about 关于 版本 开源 许可 github'); } },
-            { id: 'uninstall', only: 'mac', get label() { return tr('卸载 Oink'); }, get desc() { return tr('移除 Oink 及其数据、权限和系统组件'); }, get keywords() { return tr('卸载 移除 删除 废纸篓 清除 数据 权限 卸载 Oink…'); } },
+            { id: 'uninstall', only: 'mac', get label() { return tr('卸载 Mink'); }, get desc() { return tr('移除 Mink 及其数据、权限和系统组件'); }, get keywords() { return tr('卸载 移除 删除 废纸篓 清除 数据 权限 卸载 Mink…'); } },
         ],
     },
     {
@@ -199,7 +199,7 @@ export const SECTIONS: SectionMeta[] = [
             {id:'receivedCleanup',get label(){return tr('自动清理收到的文件');},get desc(){return tr('释放磁盘空间。仍在原设备上的文件可以再次下载，其他文件会被删除');},get keywords(){return tr('自动 清理 收到 文件 7天 30天 从不');}},
             { id: 'cache', get label() {
                     return tr('缓存文件');
-                }, get desc() { return tr('Oink 为传输临时保存的数据'); }, get keywords() { return tr('缓存 清理 空间 磁盘 cache 目录'); } },
+                }, get desc() { return tr('Mink 为传输临时保存的数据'); }, get keywords() { return tr('缓存 清理 空间 磁盘 cache 目录'); } },
             { id: 'removeDsStore', only: 'mac', get label() { return tr('自动移除 .DS_Store'); }, get desc() { return tr('在向其它操作系统设备复制或拖拽文件夹时，移除其中的 .DS_Store'); } },
 
         ],
@@ -305,7 +305,7 @@ export const SECTIONS: SectionMeta[] = [
             { id: 'crashReports', get label() {
                     return tr('上报崩溃记录和性能数据');
                 }, get desc() {
-                    return tr('发生崩溃或卡顿时发送技术信息，帮助改进 Oink；不包含屏幕内容、输入的文字和文件');
+                    return tr('发生崩溃或卡顿时发送技术信息，帮助改进 Mink；不包含屏幕内容、输入的文字和文件');
                 }, get keywords() { return tr('崩溃 隐私 上报 统计'); } },
             { id: 'latency', get label() {
                     return tr('连接质量');

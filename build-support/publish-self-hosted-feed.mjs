@@ -181,8 +181,8 @@ function main() {
       protocolBaseline,
       minimumUpdaterSchema: 1,
       notes: {
-        en: `Oink ${version} (build ${build}) custom Windows release with stability fixes.`,
-        'zh-Hans': `Oink ${version}（build ${build}）自维护 Windows 修复版。`,
+        en: `Mink ${version} (build ${build}) custom Windows release with stability fixes.`,
+        'zh-Hans': `Mink ${version}（build ${build}）自维护 Windows 修复版。`,
       },
       package: {
         url: `https://github.com/${args.repo}/releases/download/${args.tag}/${assetName}`,

@@ -1743,6 +1743,15 @@ mod tests {
         assert!(!command_admitted(&Command::Install { expected_build: 2 }, true, true));
         assert!(command_admitted(&Command::Check, false, false));
     }
+    #[test]
+    fn mink_receipt_is_accepted_by_update_engine() {
+        let mut policy = MachinePolicy::default();
+        policy.policy.preferences = preferences(true, BETA, true);
+        let mut r = receipt();
+        r.product = "Mink".into();
+        let mut state = State::with(initial_status(r, &policy, true), policy);
+        assert!(offer(&mut state, &fixture::payload(), Check::Automatic).is_some());
+    }
 }
 
 #[cfg(all(test, feature = "test-feed"))]

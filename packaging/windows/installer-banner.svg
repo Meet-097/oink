@@ -1,5 +1,8 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1479" height="174" viewBox="0 0 493 58">
-  <!-- Existing B2 mark in the standard WiX banner position. -->
+  <!-- Mink geometric mark in the right-hand WiX header strip. -->
   <rect width="493" height="58" fill="#F0F0F0" />
-  <svg x="451" y="12" width="32" height="34" viewBox="6.5 5 50.75 53.75"><g xmlns="http://www.w3.org/2000/svg" transform="translate(0 1.5)"><path d="M20.5 32C20.5 46 31 54.5 45 54.5A9.5 9.5 0 1 0 36.3 41.2" fill="none" stroke="#FF6F91" stroke-width="5.5" stroke-linecap="round" /><path d="M9 6V39L33.5 29.5Q23.5 15.5 9 6Z" fill="#1B1E28" stroke="#1B1E28" stroke-width="5" stroke-linejoin="round" /></g></svg>
+  <svg x="451" y="10" width="36" height="36" viewBox="4 10 56 44">
+    <path d="M10.5 16H20.5L32 29L43.5 16H53.5L35.5 38.5Q32 42.5 28.5 38.5Z" fill="#FF6F91" />
+    <path d="M9 22.5L19.5 34.5V48.5H9Z M55 22.5L44.5 34.5V48.5H55Z" fill="#1B1E28" stroke="#1B1E28" stroke-width="2" stroke-linejoin="round" />
+  </svg>
 </svg>

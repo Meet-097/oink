@@ -170,12 +170,15 @@ impl RawTracker {
                     self.last_mouse_hook_evidence = Some(now);
                 }
                 // Absolute tablet reports and synthetic input are not raw mouse counts.
-                if raw_motion_capture_eligible(mouse.usFlags.0, has_device, mouse.ulExtraInformation) {
-                    super::pointer_capture::record_motion(crate::pointer_capture::windows::nonzero_motion(
-                        f64::from(mouse.lLastX),
-                        f64::from(mouse.lLastY),
-                    ));
-                    self.motion = Some((f64::from(mouse.lLastX), f64::from(mouse.lLastY)));
+                if let Some(delta) = raw_motion_delta(
+                    mouse.usFlags.0,
+                    has_device,
+                    mouse.ulExtraInformation,
+                    mouse.lLastX,
+                    mouse.lLastY,
+                ) {
+                    super::pointer_capture::record_motion(true);
+                    self.motion = Some(delta);
                 }
                 self.last_mouse = Some(now);
                 self.mouse_kbd_reports += 1;
@@ -253,13 +256,21 @@ fn raw_motion_capture_eligible(flags: u16, has_device: bool, extra: u32) -> bool
         && !super::hook::is_marker(extra as usize)
 }
 
+fn raw_motion_delta(flags: u16, has_device: bool, extra: u32, dx: i32, dy: i32) -> Option<(f64, f64)> {
+    if !raw_motion_capture_eligible(flags, has_device, extra) {
+        return None;
+    }
+    let delta = (f64::from(dx), f64::from(dy));
+    crate::pointer_capture::windows::nonzero_motion(delta.0, delta.1).then_some(delta)
+}
+
 fn mouse_hook_expected(has_device: bool, moved: bool, buttons_or_wheel: bool, clipped: bool) -> bool {
     has_device && (buttons_or_wheel || (moved && !clipped))
 }
 
 #[cfg(all(test, debug_assertions))]
 mod tests {
-    use super::{mouse_hook_expected, raw_motion_capture_eligible};
+    use super::{mouse_hook_expected, raw_motion_capture_eligible, raw_motion_delta};
 
     #[test]
     fn own_raw_mouse_reports_never_enter_the_relative_capture_stream() {
@@ -273,6 +284,15 @@ mod tests {
         assert!(raw_motion_capture_eligible(0, true, 0));
         assert!(raw_motion_capture_eligible(0, true, 0x1234));
         assert!(!raw_motion_capture_eligible(1, true, 0x1234));
+    }
+
+    #[test]
+    fn zero_delta_raw_mouse_reports_do_not_emit_relative_motion() {
+        let own = super::super::inject::INJECT_TAG as u32;
+        assert_eq!(raw_motion_delta(0, true, 0, 0, 0), None);
+        assert_eq!(raw_motion_delta(0, true, 0, 3, -2), Some((3.0, -2.0)));
+        assert_eq!(raw_motion_delta(0, true, own, 5, 5), None);
+        assert_eq!(raw_motion_delta(1, true, 0, 5, 5), None);
     }
 
     #[test]

@@ -437,6 +437,7 @@ input::-ms-reveal, input::-ms-clear { display: none; }
 .app-icon--mac { display: block; flex: none; }
 
 .brand-tail { stroke: var(--ok-accent); }
+.brand-bridge { fill: var(--ok-accent); }
 .app-icon--win { display: block; flex: none; }
 
 

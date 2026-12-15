@@ -41,7 +41,7 @@ fn run() -> std::process::ExitCode {
     }
     #[cfg(not(any(target_os = "macos", windows)))]
     {
-        eprintln!("Oink 界面只支持 macOS 与 Windows");
+        eprintln!("Mink 界面只支持 macOS 与 Windows");
         std::process::ExitCode::FAILURE
     }
 }

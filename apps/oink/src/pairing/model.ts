@@ -14,7 +14,7 @@ export function pairProblemText(problem:Pick<PairProblem,'code'|'network_problem
   if(problem.network_problem)return problemText(problem.network_problem);
   const messages:Record<number,MessageKey>={
     0:'请输入有效的 IPv4 地址',1:'端口应在 1–65535 之间',3:'不能与当前设备配对',
-    4:'目标主机不可达',5:'连接被拒绝',6:'连接超时',7:'该地址上没有 Oink 设备',
+    4:'目标主机不可达',5:'连接被拒绝',6:'连接超时',7:'该地址上没有 Mink 设备',
     8:'设备身份已变化，请重新搜索',9:'对方的协议版本不兼容',10:'对方不支持所需功能',
     11:'设备正忙，请稍后重试',12:'操作过于频繁，请稍后重试',13:'对方拒绝了配对',
     14:'对方取消了配对',15:'已取消配对',16:'对方关闭了配对',17:'连接已断开',

@@ -7,7 +7,7 @@ describe('layout shortcut conflict', () => {
   const profile: Hotkey = {action:'switch_layout',profile:'work',keys:['Ctrl','Shift','F9'],enabled:true};
   const names = [{id:'work',name:{kind:'custom' as const,value:'Office'}}];
   it('compares canonical modifiers and disabled global assignments', () => {
-    expect(profileHotkeyConflict('home','Control+Alt+A',[global],[],[])).toBe(tr('打开 Oink 窗口'));
+    expect(profileHotkeyConflict('home','Control+Alt+A',[global],[],[])).toBe(tr('打开 Mink 窗口'));
   });
   it('compares device targets and other layouts but excludes itself and clears', () => {
     const move: Hotkey = {action:'move_pointer_to',device:'peer',keys:['Ctrl','Alt','1'],enabled:true};

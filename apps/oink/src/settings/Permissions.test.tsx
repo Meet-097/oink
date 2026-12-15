@@ -201,7 +201,7 @@ describe('applicable independent permission rows', () => {
     setLanguage(language);
     const { container } = render(view({ ...initial, files: 'restart_required' }));
     const row = container.querySelector('[data-item="perm-files"]')!;
-    expect(row.textContent).toContain(language === 'en' ? 'File service is unavailable. Reopen Oink.' : '文件服务不可用，请重新打开 Oink');
+    expect(row.textContent).toContain(language === 'en' ? 'File service is unavailable. Reopen Mink.' : '文件服务不可用，请重新打开 Mink');
     expect(row.querySelector('button')).toBeNull();
   });
   it.each(['mac', 'win'] as const)('opens About from the General View button on %s', platform => {
@@ -346,10 +346,10 @@ describe('renamed setting search aliases',()=>{
 });
 
 it.each([
-  ['zh-Hans','长按 Esc 5 秒暂停全组共享','暂停全组共享','卸载 Oink…'],
-  ['en','Hold Esc for 5 seconds to pause group sharing','Pause group sharing','Uninstall Oink…'],
-  ['ja','Esc を 5 秒間長押ししてグループ全体の共有を一時停止','グループ全体の共有を一時停止','Oink をアンインストール…'],
-  ['ko','Esc 키를 5초간 길게 눌러 그룹 전체 공유 일시 정지','그룹 전체 공유 일시 정지','Oink 제거…'],
+  ['zh-Hans','长按 Esc 5 秒暂停全组共享','暂停全组共享','卸载 Mink…'],
+  ['en','Hold Esc for 5 seconds to pause group sharing','Pause group sharing','Uninstall Mink…'],
+  ['ja','Esc を 5 秒間長押ししてグループ全体の共有を一時停止','グループ全体の共有を一時停止','Mink をアンインストール…'],
+  ['ko','Esc 키를 5초간 길게 눌러 그룹 전체 공유 일시 정지','그룹 전체 공유 일시 정지','Mink 제거…'],
 ])('retains complete former names in %s',(lang,esc,pause,uninstall)=>{
   setLanguage(lang);
   for(const [query,id,section] of [[esc,'escStop','general'],[pause,'sc-pauseAll','shortcuts'],[uninstall,'uninstall','general']] as const){

@@ -20,8 +20,8 @@ it('keeps the recorded value on Escape and clears with Backspace', async () => {
   await waitFor(()=>expect(save).toHaveBeenCalledWith(profile,''));
 });
 it('shows an asynchronous backend conflict under the layout name', async () => {
-  const save=vi.fn(async()=> 'Conflicts with “Open the Oink window”'), recorder=setup(save);
+  const save=vi.fn(async()=> 'Conflicts with “Open the Mink window”'), recorder=setup(save);
   fireEvent.click(recorder); fireEvent.keyDown(recorder,{key:'A',code:'KeyA',ctrlKey:true,altKey:true});
-  await waitFor(()=>expect(screen.getByText('Conflicts with “Open the Oink window”')).toBeTruthy());
+  await waitFor(()=>expect(screen.getByText('Conflicts with “Open the Mink window”')).toBeTruthy());
   expect(recorder.getAttribute('aria-invalid')).toBe('true');
 });

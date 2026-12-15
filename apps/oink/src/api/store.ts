@@ -68,8 +68,8 @@ export function newerProfiles(current: LayoutProfilesState | null, incoming: Lay
 }
 
 export function backendFailureDetail(detail: string): string {
-  if (detail.includes('oink_update_storage_unsafe')) return tr('Oink 的更新存储权限不安全，请运行最新安装包修复。');
-  if (detail.includes('oink_update_in_progress')) return tr('Oink 正在完成更新，请稍候再打开。若长时间未完成，请运行最新安装包修复。');
+  if (detail.includes('oink_update_storage_unsafe')) return tr('Mink 的更新存储权限不安全，请运行最新安装包修复。');
+  if (detail.includes('oink_update_in_progress')) return tr('Mink 正在完成更新，请稍候再打开。若长时间未完成，请运行最新安装包修复。');
   const exited = /^backend_exited:(\d+)$/.exec(detail);
   return exited ? tr('后台启动后退出（退出码 {0}）', `${exited[1]} / 0x${Number(exited[1]).toString(16).toUpperCase().padStart(8,'0')}`) : detail;
 }

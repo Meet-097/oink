@@ -171,17 +171,17 @@ export const DesktopWindow = forwardRef<HTMLDivElement, DesktopWindowProps>(func
     </div>);
 });
 function Lockup() {
-    return (<svg className="win__lockup" viewBox="0 0 226 80" role="img" aria-label="Oink">
-      <g transform="translate(8 9.5)">
-        <path className="brand-tail" d="M20.5 32C20.5 46 31 54.5 45 54.5A9.5 9.5 0 1 0 36.3 41.2" fill="none" strokeWidth="5.5" strokeLinecap="round"/>
-        <path className="win__lockup-ink" d="M9 6V39L33.5 29.5Q23.5 15.5 9 6Z" strokeWidth="5" strokeLinejoin="round"/>
+    return (<svg className="win__lockup" viewBox="0 0 226 80" role="img" aria-label="Mink">
+      <g transform="translate(8 8)">
+        <path className="brand-bridge" d="M10.5 16H20.5L32 29L43.5 16H53.5L35.5 38.5Q32 42.5 28.5 38.5Z"/>
+        <path className="win__lockup-ink" d="M9 22.5L19.5 34.5V48.5H9Z M55 22.5L44.5 34.5V48.5H55Z" strokeWidth="2" strokeLinejoin="round"/>
       </g>
-      <g className="win__lockup-word" transform="translate(88 17) scale(0.72)" fill="none" strokeWidth="11" strokeLinecap="round" strokeLinejoin="round">
-        <circle cx="32" cy="32" r="26.5"/>
-        <path d="M79.5 25.5V58.5"/>
-        <circle className="win__lockup-dot" cx="79.5" cy="7" r="6.8"/>
-        <path d="M102.5 25.5V58.5M102.5 38.5a13 13 0 0 1 26 0V58.5"/>
-        <path d="M151.5 5.5V58.5M151.5 44L172 25.5M159.5 37.5L174.5 58.5"/>
+      <g className="win__lockup-word" transform="translate(82 17.5) scale(0.72)" fill="none" strokeWidth="10.5" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M7 58V9L27.5 35.5L48 9V58"/>
+        <path d="M70 25.5V58"/>
+        <circle className="win__lockup-dot" cx="70" cy="7" r="6.5"/>
+        <path d="M93 25.5V58M93 38.5a13 13 0 0 1 26 0V58"/>
+        <path d="M142 5.5V58M142 43.5L162.5 25.5M150 37L165 58"/>
       </g>
     </svg>);
 }
@@ -262,20 +262,16 @@ export function AppIcon({ platform, size }: {
         return (<svg className="app-icon app-icon--win" viewBox="8 8 240 240" width={size} height={size} aria-hidden>
         <rect x="8" y="8" width="240" height="240" rx="44" fill="#1B1E28"/>
         <g transform="translate(22.4 22.4) scale(3.3)">
-          <g transform="translate(0 1.5)">
-            <path d="M20.5 32C20.5 46 31 54.5 45 54.5A9.5 9.5 0 1 0 36.3 41.2" fill="none" className="brand-tail" strokeWidth="5.5" strokeLinecap="round"/>
-            <path d="M9 6V39L33.5 29.5Q23.5 15.5 9 6Z" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="5" strokeLinejoin="round"/>
-          </g>
+          <path className="brand-bridge" d="M10.5 16H20.5L32 29L43.5 16H53.5L35.5 38.5Q32 42.5 28.5 38.5Z"/>
+          <path d="M9 22.5L19.5 34.5V48.5H9Z M55 22.5L44.5 34.5V48.5H55Z" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round"/>
         </g>
       </svg>);
     }
     return (<svg className="app-icon app-icon--mac" viewBox="100 100 824 824" width={size} height={size} aria-hidden>
       <rect x="100" y="100" width="824" height="824" rx="185" fill="#1B1E28"/>
       <g transform="translate(216 216) scale(9.25)">
-        <g transform="translate(0 1.5)">
-          <path d="M20.5 32C20.5 46 31 54.5 45 54.5A9.5 9.5 0 1 0 36.3 41.2" fill="none" className="brand-tail" strokeWidth="5.5" strokeLinecap="round"/>
-          <path d="M9 6V39L33.5 29.5Q23.5 15.5 9 6Z" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="5" strokeLinejoin="round"/>
-        </g>
+        <path className="brand-bridge" d="M10.5 16H20.5L32 29L43.5 16H53.5L35.5 38.5Q32 42.5 28.5 38.5Z"/>
+        <path d="M9 22.5L19.5 34.5V48.5H9Z M55 22.5L44.5 34.5V48.5H55Z" fill="#FFFFFF" stroke="#FFFFFF" strokeWidth="2" strokeLinejoin="round"/>
       </g>
     </svg>);
 }

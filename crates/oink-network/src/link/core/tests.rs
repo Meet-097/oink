@@ -1310,9 +1310,9 @@ fn dial_queued_during_inbound_path_install_receives_a_result() {
 }
 
 #[test]
-fn heartbeat_is_half_second_and_existing_loss_deadline_is_two_seconds_on_direct_and_relay() {
+fn heartbeat_is_half_second_and_existing_loss_deadline_is_five_seconds_on_direct_and_relay() {
     assert_eq!(HEARTBEAT_INTERVAL, Duration::from_millis(500));
-    assert_eq!(HEARTBEAT_TIMEOUT, Duration::from_secs(2));
+    assert_eq!(HEARTBEAT_TIMEOUT, Duration::from_secs(5));
     for relayed in [false, true] {
         let mut r = Rig::new(if relayed { 3 } else { 2 });
         if relayed {
@@ -1340,9 +1340,9 @@ fn heartbeat_is_half_second_and_existing_loss_deadline_is_two_seconds_on_direct_
         assert_eq!(r.nodes[0].links[&link].heartbeat.nonce, 1);
         step(&mut r, started + Duration::from_millis(500));
         assert_eq!(r.nodes[0].links[&link].heartbeat.nonce, 2);
-        step(&mut r, started + Duration::from_millis(1999));
+        step(&mut r, started + Duration::from_millis(4999));
         assert!(r.nodes[0].links.contains_key(&link));
-        r.nodes[0].tick(started + Duration::from_secs(2));
+        r.nodes[0].tick(started + Duration::from_secs(5));
         assert!(!r.nodes[0].links.contains_key(&link));
         assert!(r.nodes[0].effects.iter().any(|effect| matches!(effect,
             Effect::Lost { link: lost, reason: LinkLost::HeartbeatTimeout, .. } if *lost == link)));

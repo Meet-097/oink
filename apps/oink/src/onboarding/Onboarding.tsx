@@ -93,7 +93,7 @@ export function Onboarding({ platform, pairing, perms, onGrant, onOpenSettings, 
   };
 
   return (
-    <div className="ob" data-platform={platform} data-step={step} data-leaving={leaving ? '' : undefined} role="region" aria-label={tr('欢迎使用 Oink')}>
+    <div className="ob" data-platform={platform} data-step={step} data-leaving={leaving ? '' : undefined} role="region" aria-label={tr('欢迎使用 Mink')}>
       {step === 'welcome' && <Welcome leaving={exiting} version={version} preferences={preferences} onNext={next} />}
       {step === 'perms' && <OnboardingPermissions preferences={preferences} perms={perms} onGrant={onGrant} onOpenSettings={onOpenSettings} container={container} leaving={exiting} onDone={next} />}
       {step === 'telemetry' && <Telemetry leaving={exiting} preferences={preferences} onNext={next} />}
@@ -176,7 +176,7 @@ function Telemetry({ leaving, preferences, onNext }: {
     <section className="ob-page ob-telemetry" data-leaving={leaving ? '' : undefined}>
       <div className="ob-main">
         <div className="ob-col">
-          <h1 className="ob-title ob-in">{tr('帮助我们改进 Oink')}</h1>
+          <h1 className="ob-title ob-in">{tr('帮助我们改进 Mink')}</h1>
           <Group className="ob-perms__card ob-telemetry__card ob-in" style={{ '--d': '.06s' } as CSSProperties}>
             <Row
               label={tr('上报崩溃记录和性能数据')}
@@ -244,7 +244,7 @@ function Connect({ pairing, ready, leaving, onSkip, onFinish }: Pick<OnboardingP
               <p className="ob-sub ob-pair__lead ob-in" style={{ '--d': '.04s' } as CSSProperties}>
                 {s!.dir === 'in'
                   ? s!.source === 'request' ? tr('{0} 请求连接本机，输入对方屏幕上显示的 6 位配对码', s!.peer.name) : tr('输入对方屏幕上显示的 6 位配对码')
-                  : tr('在对方的 Oink 里输入下面的配对码')}
+                  : tr('在对方的 Mink 里输入下面的配对码')}
               </p>
               <div className="ob-in" style={{ '--d': '.08s' } as CSSProperties}>
                 <PairBody session={s!} pairing={pairing} />
@@ -254,7 +254,7 @@ function Connect({ pairing, ready, leaving, onSkip, onFinish }: Pick<OnboardingP
             <>
               <h1 className="ob-title ob-in">{tr('连接你的其他设备')}</h1>
               <p className="ob-sub ob-in" style={{ '--d': '.05s' } as CSSProperties}>
-                {tr('在另一台电脑上启动 Oink 完成配对，搜索不到时，检查双方的网络和防火墙配置，或尝试手动输入 IP 连接')}
+                {tr('在另一台电脑上启动 Mink 完成配对，搜索不到时，检查双方的网络和防火墙配置，或尝试手动输入 IP 连接')}
               </p>
               <div className="ob-devs-wrap ob-in" style={{ '--d': '.1s' } as CSSProperties}>
                 <NearbyList pairing={pairing} />

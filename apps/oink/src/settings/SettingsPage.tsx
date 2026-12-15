@@ -524,7 +524,7 @@ export function SettingsPage({ open, platform, api, capsIme, query, jump, onActi
             const items = s.items.filter((i) => keep === 'all' || keep.has(i.id));
             return (<section key={s.id} className="setp__sec" data-section={s.id} aria-labelledby={`${uid}-${s.id}`}>
               <h2 className="setp__title" id={`${uid}-${s.id}`}>{hl(s.title, query)}</h2>
-              {s.id === 'permissions' && <p className="setp__lead">{tr('Oink 需要这些系统权限。没有授权的，对应的共享功能不可用。')}</p>}
+              {s.id === 'permissions' && <p className="setp__lead">{tr('Mink 需要这些系统权限。没有授权的，对应的共享功能不可用。')}</p>}
               <Group className="setp__card" aria-busy={api.pending}>
                 {items.length === 0 && <p className="setp__none">{tr('暂无可调整的设置')}</p>}
                 {items.map((i) => {

@@ -1,0 +1,209 @@
+/* Mink precision architectural workbench visual system.
+   Loaded after oink-ui/styles.css and app.css; preserves every --ok-shape pairing,
+   selection ring token contract, microphone accent contrast rule, and AboutWindow frame. */
+
+:root {
+  --ok-font: 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', -apple-system, BlinkMacSystemFont, sans-serif;
+  --ok-font-display: 'Segoe UI Variable Display', 'Segoe UI Variable Text', 'Segoe UI', 'PingFang SC', 'Microsoft YaHei UI', -apple-system, sans-serif;
+  --ok-font-mono: 'Cascadia Mono', 'SFMono-Regular', ui-monospace, Consolas, monospace;
+
+  --ok-bg: #EEF2F7;
+  --ok-surface: #F6F8FB;
+  --ok-well: #EAEEF5;
+  --ok-well-2: #DFE6F1;
+  --ok-well-hi: #FFFFFF;
+  --ok-card: #FFFFFF;
+  --ok-raised: #FFFFFF;
+  --ok-pop: #FFFFFF;
+  --ok-line: rgb(15 23 42 / .08);
+  --ok-line-2: rgb(15 23 42 / .15);
+  --ok-hover: rgb(15 23 42 / .045);
+  --ok-fill: rgb(15 23 42 / .06);
+  --ok-fill-hover: rgb(15 23 42 / .1);
+  --ok-text: #0F172A;
+  --ok-text-2: #475569;
+  --ok-text-3: #64748B;
+  --ok-scrollbar: rgb(15 23 42 / .2);
+  --ok-scrollbar-hover: rgb(15 23 42 / .36);
+}
+
+:root[data-theme="dark"] {
+  --ok-bg: #090C11;
+  --ok-surface: #11151D;
+  --ok-well: #0B0E14;
+  --ok-well-2: #1A212E;
+  --ok-well-hi: #19202B;
+  --ok-card: #161B25;
+  --ok-raised: #1B212D;
+  --ok-pop: #1A202B;
+  --ok-line: rgb(255 255 255 / .08);
+  --ok-line-2: rgb(255 255 255 / .15);
+  --ok-hover: rgb(255 255 255 / .06);
+  --ok-fill: rgb(255 255 255 / .08);
+  --ok-fill-hover: rgb(255 255 255 / .13);
+  --ok-text: #F1F5F9;
+  --ok-text-2: #94A3B8;
+  --ok-text-3: #64748B;
+  --ok-scrollbar: rgb(255 255 255 / .22);
+  --ok-scrollbar-hover: rgb(255 255 255 / .38);
+}
+
+::selection {
+  background: color-mix(in srgb, var(--ok-accent) 22%, transparent);
+  color: var(--ok-text);
+}
+
+.ok-scroll {
+  scrollbar-width: thin;
+  scrollbar-color: var(--ok-scrollbar) transparent;
+}
+
+.brand-bridge {
+  fill: var(--ok-accent);
+}
+
+/* Calibrated dot-matrix arrangement stage */
+.disp__canvas {
+  background-color: var(--ok-well);
+  background-image: radial-gradient(color-mix(in srgb, var(--ok-text-3) 26%, transparent) 1px, transparent 1px);
+  background-size: 20px 20px;
+  background-position: 10px 10px;
+  box-shadow: inset 0 0 0 1px var(--ok-line), inset 0 1px 4px rgb(15 23 42 / .04);
+}
+
+:root[data-theme="dark"] .disp__canvas {
+  background-image: radial-gradient(color-mix(in srgb, var(--ok-text-3) 22%, transparent) 1px, transparent 1px);
+  box-shadow: inset 0 0 0 1px var(--ok-line), inset 0 2px 6px rgb(0 0 0 / .28);
+}
+
+.canvas-tools {
+  padding: 4px;
+  background: var(--ok-raised);
+  box-shadow: inset 0 0 0 1px var(--ok-line), 0 8px 20px -6px rgb(15 23 42 / .14);
+}
+
+:root[data-theme="dark"] .canvas-tools {
+  box-shadow: inset 0 0 0 1px var(--ok-line), 0 10px 24px -6px rgb(0 0 0 / .45);
+}
+
+.scr__label {
+  padding: 6px 12px;
+  background: color-mix(in srgb, var(--ok-raised) 95%, transparent);
+  box-shadow: inset 0 0 0 1px var(--ok-line), 0 4px 12px -2px rgb(15 23 42 / .18);
+}
+
+:root[data-theme="dark"] .scr__label {
+  box-shadow: inset 0 0 0 1px var(--ok-line-2), 0 4px 12px -2px rgb(0 0 0 / .5);
+}
+
+/* Sidebar hierarchy & precision device cards */
+.devs__label {
+  font-size: 11px;
+  letter-spacing: .04em;
+  text-transform: uppercase;
+}
+
+.devs__count {
+  padding: 1px 6px;
+  border-radius: var(--ok-r-full);
+  corner-shape: round;
+  --ok-shape: round;
+  background: var(--ok-fill);
+  color: var(--ok-text-2);
+  font-size: 10.5px;
+  line-height: 1.4;
+}
+
+.dev {
+  --dev-bg: var(--ok-surface);
+  box-shadow: inset 0 0 0 1px transparent;
+  transition: color var(--ok-dur-2) var(--ok-ease-out), background-color var(--ok-dur-2) var(--ok-ease-out), box-shadow var(--ok-dur-2) var(--ok-ease-out), padding-bottom var(--vol-dur) var(--ok-spring-soft);
+}
+
+@media (hover: hover) {
+  .dev:hover:not([data-group="offline"]):not([data-current]) {
+    --dev-bg: color-mix(in srgb, var(--ok-card) 72%, var(--ok-surface));
+    background: color-mix(in srgb, var(--ok-card) 72%, var(--ok-surface));
+    box-shadow: inset 0 0 0 1px var(--ok-line);
+  }
+}
+
+.dev[data-current] {
+  --dev-bg: var(--ok-card);
+  background: var(--ok-card);
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok-accent) 42%, var(--ok-line)), 0 4px 12px -4px rgb(15 23 42 / .1);
+}
+
+:root[data-theme="dark"] .dev[data-current] {
+  box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--ok-accent) 48%, var(--ok-line)), 0 6px 16px -4px rgb(0 0 0 / .45);
+}
+
+.dev-conn__ms {
+  padding: 3px 6px;
+  border-radius: 6px;
+  corner-shape: round;
+  --ok-shape: round;
+  background: var(--ok-well);
+  box-shadow: inset 0 0 0 1px var(--ok-line);
+}
+
+.win__side-ver {
+  bottom: 5px;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--ok-r-full);
+  corner-shape: round;
+  --ok-shape: round;
+  background: var(--ok-well);
+  box-shadow: inset 0 0 0 1px var(--ok-line);
+}
+
+/* Settings & About refinement */
+.setnav__item[aria-current] {
+  background: var(--ok-card);
+  box-shadow: inset 0 0 0 1px var(--ok-line), 0 2px 6px -2px rgb(15 23 42 / .06);
+  color: var(--ok-text);
+  font-weight: 600;
+}
+
+:root[data-theme="dark"] .setnav__item[aria-current] {
+  box-shadow: inset 0 0 0 1px var(--ok-line-2), 0 2px 8px -2px rgb(0 0 0 / .35);
+}
+
+.setp__title {
+  font-weight: 600;
+  letter-spacing: -.01em;
+}
+
+.setp__card {
+  box-shadow: inset 0 0 0 1px var(--ok-line), 0 2px 8px -4px rgb(15 23 42 / .06);
+}
+
+.about__ver {
+  padding: 4px 10px;
+  border-radius: var(--ok-r-full);
+  corner-shape: round;
+  --ok-shape: round;
+  background: var(--ok-well);
+  box-shadow: inset 0 0 0 1px var(--ok-line);
+  font-variant-numeric: tabular-nums;
+}
+
+/* Onboarding Mink bridge animation */
+.ob-logo__bridge {
+  fill: var(--ok-accent);
+  opacity: 0;
+  transform-origin: 32px 28px;
+  animation: ob-bridge-in calc(.36s * var(--ok-ms)) var(--ok-ease-out) calc(.62s * var(--ok-ms)) forwards;
+}
+
+@keyframes ob-bridge-in {
+  from {
+    opacity: 0;
+    transform: translateY(-4px) scale(.88);
+  }
+  to {
+    opacity: 1;
+    transform: none;
+  }
+}

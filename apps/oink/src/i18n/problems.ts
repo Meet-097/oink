@@ -3,7 +3,7 @@ import type { MessageKey } from './catalog';
 
 /** User-facing text for the backend's `UserFacingProblem` codes and the UI's own failure codes. */
 const PROBLEMS: Record<string, MessageKey> = {
-  local_service_unavailable: '连不上 Oink 后台',
+  local_service_unavailable: '连不上 Mink 后台',
   link_lost: '连接已断开',
   timeout: '操作超时',
   no_route: '没有通往目标网络的路由',
@@ -35,7 +35,7 @@ const PROBLEMS: Record<string, MessageKey> = {
   unsupported: '不支持此操作',
   backend_failed: '后台服务异常',
   microphone_loopback: '请在来源设备选择硬件麦克风，不能共享虚拟回环输入',
-  unavailable: '连不上 Oink 后台',
+  unavailable: '连不上 Mink 后台',
   outcome_unknown: '无法确认结果',
   stale_revision: '设备状态已变化，请重试',
   offline: '设备已离线',
@@ -49,16 +49,16 @@ export function problemText(code: string): string {
 }
 
 export const startupMessages = {
-  waiting: ['正在等待 Oink 服务启动…', 'Waiting for the Oink service to start…', '电脑刚开机或刚装好 Oink 时，服务需要一点时间准备。准备好后会自动连接，不用做任何操作', "Right after startup or installation, the service needs a moment to get ready. Oink connects automatically when it’s ready"],
-  missing: ['Oink 服务没有安装', "The Oink service isn't installed", 'Oink 需要的系统服务不在这台电脑上，可能是安装没有完成。请下载最新安装包，重新安装 Oink', "A system service Oink needs isn't on this PC. Download the latest installer and reinstall Oink"],
-  stopped: ['Oink 服务已停止', 'The Oink service is stopped', '请打开「服务」，找到 OinkInput 并启动它。服务就绪后，Oink 会自动连接。如果还是不行，请重新安装 Oink', 'Open Services, find OinkInput and start it. Oink will connect automatically when the service is ready. If that doesn’t help, reinstall Oink'],
-  disabled: ['Oink 服务已被禁用', 'The Oink service is disabled', '请打开「服务」，把 OinkInput 的启动类型改为「自动」并启动它。服务就绪后，Oink 会自动连接', 'In Services, set OinkInput to Automatic and start it. Oink will connect automatically when the service is ready'],
-  session: ['请在这台电脑前登录后使用', 'Sign in at this PC to use Oink', '这个登录会话已断开，或电脑已切换到其他用户，Oink 暂时不能在这里运行。回到这台电脑前登录后会自动重试', 'This session is disconnected or another user is active. Oink retries when this account is active again'],
+  waiting: ['正在等待 Mink 服务启动…', 'Waiting for the Mink service to start…', '电脑刚开机或刚装好 Mink 时，服务需要一点时间准备。准备好后会自动连接，不用做任何操作', "Right after startup or installation, the service needs a moment to get ready. Mink connects automatically when it’s ready"],
+  missing: ['Mink 服务没有安装', "The Mink service isn't installed", 'Mink 需要的系统服务不在这台电脑上，可能是安装没有完成。请下载最新安装包，重新安装 Mink', "A system service Mink needs isn't on this PC. Download the latest installer and reinstall Mink"],
+  stopped: ['Mink 服务已停止', 'The Mink service is stopped', '请打开「服务」，找到 OinkInput 并启动它。服务就绪后，Mink 会自动连接。如果还是不行，请重新安装 Mink', 'Open Services, find OinkInput and start it. Mink will connect automatically when the service is ready. If that doesn’t help, reinstall Mink'],
+  disabled: ['Mink 服务已被禁用', 'The Mink service is disabled', '请打开「服务」，把 OinkInput 的启动类型改为「自动」并启动它。服务就绪后，Mink 会自动连接', 'In Services, set OinkInput to Automatic and start it. Mink will connect automatically when the service is ready'],
+  session: ['请在这台电脑前登录后使用', 'Sign in at this PC to use Mink', '这个登录会话已断开，或电脑已切换到其他用户，Mink 暂时不能在这里运行。回到这台电脑前登录后会自动重试', 'This session is disconnected or another user is active. Mink retries when this account is active again'],
   update: ['上次更新没有完成', "The last update didn't finish", '运行最新安装包可以修复这个问题；如果仍然失败，请复制诊断信息发给我们', 'Run the latest installer to repair the installation. If it still fails, copy the diagnostic info and send it to us'],
   rdp: ['远程桌面期间共享已暂停', 'Sharing is paused during Remote Desktop', '回到本机登录后自动恢复', 'It resumes automatically when you sign in at this PC again'],
-  exited: ['Oink 后台启动后意外退出', "Oink's background process quit unexpectedly", '这通常是偶发问题，请点「重试」。如果反复出现，请复制诊断信息发给我们', 'Click Retry. If this keeps happening, copy the diagnostic info and send it to us'],
-  identity: ['Oink 服务身份验证失败', 'Oink service identity verification failed', '请复制诊断信息发给我们', 'Copy the diagnostic info and send it to us'],
-  unknown: ['无法连接 Oink 后台', 'Unable to connect to the Oink background process', '请复制诊断信息发给我们', 'Copy the diagnostic info and send it to us'],
+  exited: ['Mink 后台启动后意外退出', "Mink's background process quit unexpectedly", '这通常是偶发问题，请点「重试」。如果反复出现，请复制诊断信息发给我们', 'Click Retry. If this keeps happening, copy the diagnostic info and send it to us'],
+  identity: ['Mink 服务身份验证失败', 'Mink service identity verification failed', '请复制诊断信息发给我们', 'Copy the diagnostic info and send it to us'],
+  unknown: ['无法连接 Mink 后台', 'Unable to connect to the Mink background process', '请复制诊断信息发给我们', 'Copy the diagnostic info and send it to us'],
 } as const;
 export function startupKind(raw: string): keyof typeof startupMessages {
   if (raw.startsWith('waiting:')) return 'waiting';

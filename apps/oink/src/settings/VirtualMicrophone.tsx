@@ -164,7 +164,7 @@ export function VirtualMicrophone({windows,active}:{windows:boolean;active:boole
         {progress?<OperationProgress windows={windows} operation={progress} step={statusOperation?status?.step:null} startedAt={status?.step_started_at_ms} complete={!statusOperation&&!requesting}/>
             :restart?<span className="setp__vmic-stack"><Button size="sm" onClick={()=>setConfirming(true)}>{tr('重启')}</Button><span className="setp__vmic-caption">{status?.last_operation!=='uninstall'?tr('重启后完成安装'):tr('重启后完成卸载')}</span></span>
             :<>
-                <Tooltip interactive={false} disabled={!unmanaged} content={tr('VB-CABLE 已安装，但不由 Oink 管理')}>
+                <Tooltip interactive={false} disabled={!unmanaged} content={tr('VB-CABLE 已安装，但不由 Mink 管理')}>
                     <span><Button size="sm" disabled={!status||unmanaged||status.state==='unsupported'} onClick={()=>{void act(installed?'uninstall':'install');}}>{installed?tr('卸载'):tr('安装')}</Button></span>
                 </Tooltip>
                 {status?.state==='version_mismatch'&&<Button size="sm" onClick={()=>{void act('install');}}>{tr('更新')}</Button>}

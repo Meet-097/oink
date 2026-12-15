@@ -267,6 +267,10 @@ fn file_table(database: &Msi) -> Result<FileTable, Error> {
     Ok((files, names))
 }
 
+fn is_supported_product_name(name: Option<&str>) -> bool {
+    matches!(name, Some("Mink" | "Oink"))
+}
+
 fn local_notes(database: &Msi) -> Result<Option<oink_update::feed::ReleaseNotes>, Error> {
     // Older packages and the minimal database fixture need not have this table.
     if rows(database, "SELECT `Name` FROM `_Tables` WHERE `Name` = 'Binary'")?.is_empty() {
@@ -299,7 +303,7 @@ pub(super) fn local_metadata(path: &Path, length: u64, sha256: String) -> Result
         .into_iter()
         .map(|row| Ok((string(&row, 1)?, string(&row, 2)?)))
         .collect::<Result<_, Error>>()?;
-    if properties.get("ProductName").map(String::as_str) != Some("Oink")
+    if !is_supported_product_name(properties.get("ProductName").map(String::as_str))
         || properties.get("UpgradeCode").map(|v| v.trim_matches(['{', '}'])) != Some(UPGRADE)
     {
         return Err(Error::WrongProduct);
@@ -382,7 +386,7 @@ pub(super) fn inspect(
         .map(|row| Ok((string(&row, 1)?, string(&row, 2)?)))
         .collect::<Result<_, Error>>()?;
     let product_code = properties.get("ProductCode").ok_or(Error::Metadata)?.clone();
-    if properties.get("ProductName").map(String::as_str) != Some("Oink")
+    if !is_supported_product_name(properties.get("ProductName").map(String::as_str))
         || properties.get("UpgradeCode").map(|s| s.trim_matches(['{', '}'])) != Some(UPGRADE)
         || properties.get("ProductVersion")
             != Some(&format!(
@@ -443,7 +447,7 @@ pub(super) fn inspect(
             } else if name == "installed.json" {
                 let receipt: Receipt = oink_update::feed::strict_json(&bytes)?;
                 if receipt.schema != 1
-                    || receipt.product != "Oink"
+                    || !is_supported_product_name(Some(receipt.product.as_str()))
                     || receipt.build != expected_build
                     || receipt.source_tree_sha256 != release.source_tree_sha256
                     || receipt.version != release.version
@@ -586,8 +590,10 @@ mod tests {
     fn local_msi_preflight_reads_real_database_and_rejects_other_product_architecture_or_damage() {
         let root = tempfile::tempdir().unwrap();
         for (name, template, error) in [
+            ("Mink", "x64;1033", None),
             ("Oink", "x64;1033", None),
             ("Other", "x64;1033", Some(Error::WrongProduct)),
+            ("Mink", "Arm64;1033", Some(Error::WrongArchitecture)),
             ("Oink", "Arm64;1033", Some(Error::WrongArchitecture)),
         ] {
             let path = root.path().join(format!("{name}-{template}.msi"));

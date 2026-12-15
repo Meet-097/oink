@@ -202,7 +202,7 @@ async fn execute_api_call(
         .await
         .map_err(|message| ApiError::Unavailable { message })?;
     let api = state.api.clone().ok_or_else(|| ApiError::Unavailable {
-        message: "服务尚未启动，请退出 Oink 后重新打开。".into(),
+        message: "服务尚未启动，请退出 Mink 后重新打开。".into(),
     })?;
     let installing = matches!(
         &request,
@@ -589,7 +589,7 @@ pub fn run() {
             Ok(())
         })
         .build(tauri::generate_context!())
-        .expect("启动 Oink 界面失败");
+        .expect("启动 Mink 界面失败");
     #[cfg(target_os = "macos")]
     let app = {
         let mut app = app;
@@ -713,7 +713,7 @@ fn setup_tray(app: &AppHandle) -> tauri::Result<()> {
     let icon = crate::app_icon::tray_image(app).map_err(|error| tauri::Error::Io(std::io::Error::other(error)))?;
     TrayIconBuilder::with_id("main")
         .icon(icon)
-        .tooltip("Oink")
+        .tooltip("Mink")
         .show_menu_on_left_click(false)
         .build(app)?;
     crate::tray_windows::install(app)?;

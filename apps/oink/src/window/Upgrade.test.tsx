@@ -57,7 +57,7 @@ it.each([
 it('clicking Install submits once immediately despite active-sharing observations',async()=>{
   mainWindow();act(()=>openUpdateDialog());
   expect(screen.queryByText('Ready to install')).toBeNull();
-  expect(screen.getByText('Installation immediately interrupts input, audio and file sharing, then restarts Oink.')).toBeTruthy();
+  expect(screen.getByText('Installation immediately interrupts input, audio and file sharing, then restarts Mink.')).toBeTruthy();
   fireEvent.click(screen.getByRole('button',{name:'Restart to update'}));
   await waitFor(()=>expect(mock.update).toHaveBeenCalledExactlyOnceWith({type:'install',expected_build:31}));
   expect(screen.queryByText('Waiting for idle')).toBeNull();
@@ -89,7 +89,7 @@ it('shows a local inspection IPC rejection in the dialog instead of retaining Ve
 it('shows the verification deadline as a terminal dialog error',()=>{
   mock.boot={platform:'windows'};mock.status={...base,phase:'failed',candidate:null,error:'verification_timeout'};
   mainWindow();act(()=>openUpdateDialog());
-  expect(within(dialog()!).getByRole('alert').textContent).toBe('Package verification timed out. Oink is still running; please retry.');
+  expect(within(dialog()!).getByRole('alert').textContent).toBe('Package verification timed out. Mink is still running; please retry.');
   expect(buttons()).toEqual(['Releases','Close']);
 });
 
@@ -146,7 +146,7 @@ it('a failed check or download can be checked again from the dialog',async()=>{
   // Nothing newer was found: the dialog says so instead of going blank.
   mock.status={...base,phase:'idle',candidate:null,error:null};
   view.rerender(<OinkProvider defaultMotion="reduced"><div className="win"><UpgradeButton/><UpgradeDialog container={null}/></div></OinkProvider>);
-  expect(within(dialog()!).getByRole('status').textContent).toBe('Oink is up to date');
+  expect(within(dialog()!).getByRole('status').textContent).toBe('Mink is up to date');
   expect(within(dialog()!).queryByRole('alert')).toBeNull();
   expect(buttons()).toEqual(['Releases','Close']);
 });
@@ -289,7 +289,7 @@ it('uses the same ready dialog and notes for a restored local candidate',()=>{
   expect(screen.getByRole('dialog').textContent).toContain('Update to 0.1.1');
   expect(screen.getByText('Fixes')).toBeTruthy();
   expect(screen.queryByText(/Windows requests administrator/)).toBeNull();
-  expect(screen.getByText(/Oink cannot authenticate this local Windows package/)).toBeTruthy();
+  expect(screen.getByText(/Mink cannot authenticate this local Windows package/)).toBeTruthy();
 });
 it('does not offer download cancellation after a local install was authorized',()=>{
   mock.status={...base,phase:'verifying',candidate:{...base.candidate!,local_package:true}};

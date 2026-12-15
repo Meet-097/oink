@@ -3,8 +3,8 @@ import { useId } from 'react';
 import type { ThemeMode } from 'oink-ui';
 
 const TONES = {
-  light: { desk: '#E3E4E9', win: '#FDFDFE', side: '#F4F4F6', line: '#DCDDE3', ink: '#B9BBC5', canvas: '#ECECEF', scr: '#D3D5DD', scr2: '#C4C7D1', edge: 'rgb(27 28 34 / .12)' },
-  dark: { desk: '#0E0F12', win: '#1E1F24', side: '#26272D', line: '#383941', ink: '#5A5C67', canvas: '#16171B', scr: '#3A3C46', scr2: '#4B4E5A', edge: 'rgb(255 255 255 / .1)' },
+  light: { desk: '#DFE5EE', win: '#F6F8FB', side: '#EFF3F8', line: '#CBD5E1', ink: '#94A3B8', canvas: '#EAEEF5', scr: '#D6DFEC', scr2: '#C5D1E3', edge: 'rgb(15 23 42 / .12)' },
+  dark: { desk: '#07090D', win: '#11151D', side: '#161B25', line: '#293244', ink: '#64748B', canvas: '#0B0E14', scr: '#232B3B', scr2: '#2F394D', edge: 'rgb(255 255 255 / .12)' },
 } as const;
 type Tone = keyof typeof TONES;
 

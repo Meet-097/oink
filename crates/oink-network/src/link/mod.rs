@@ -52,7 +52,7 @@ use std::{net::SocketAddr, sync::Arc, time::Duration};
 /// End-to-end heartbeat on N0 (also across a relay, which only carries it).
 pub const HEARTBEAT_INTERVAL: Duration = Duration::from_millis(500);
 /// No matching answer for this long: the link is lost.
-pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(2);
+pub const HEARTBEAT_TIMEOUT: Duration = Duration::from_secs(5);
 /// QUIC idle time-out and keep-alive. A black-holed connection ends after 10 to 15 s;
 /// the heartbeat decides first.
 pub const IDLE_TIMEOUT: Duration = Duration::from_secs(10);

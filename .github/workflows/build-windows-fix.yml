@@ -61,7 +61,7 @@ jobs:
           npm ci
           npm run -w apps/oink test
           npm run -w apps/oink build
-          python -m unittest packaging/tests/test_windows_content.py
+          python -m unittest discover -s packaging/tests -p test_windows_content.py -v
           cargo test --locked --no-fail-fast --target x86_64-pc-windows-msvc --lib -p oink-network -p oink-display -p oink-input -p oink-routing -p oink-clipboard -p oink-winsvc -p oink-agent -p oink-update -p oink-ui
           cargo test --locked --target x86_64-pc-windows-msvc -p oink-agent --test group_state_recovery
           cargo test --locked --target x86_64-pc-windows-msvc -p oink-update --test feed

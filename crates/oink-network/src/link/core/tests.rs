@@ -203,8 +203,8 @@ fn heartbeat_installation_wait_uses_only_the_installation_deadline() {
         .unwrap();
     let id = r.link(pending, 1 - pending);
     let deadline = r.nodes[pending].links[&id].installation_deadline;
-    let before_deadline = r.now + HEARTBEAT_TIMEOUT;
-    assert!(before_deadline < deadline);
+    let before_deadline = deadline - Duration::from_millis(1);
+    assert!(r.now + HEARTBEAT_INTERVAL * 2 < before_deadline);
 
     r.nodes[pending].tick(before_deadline);
     assert!(
@@ -234,7 +234,7 @@ fn heartbeat_installation_completion_starts_a_fresh_liveness_budget() {
         .find(|&n| r.nodes[n].links.values().any(|link| !link.installed))
         .unwrap();
     let id = r.link(pending, 1 - pending);
-    r.now += HEARTBEAT_TIMEOUT + Duration::from_millis(100);
+    r.now += DIAL_BUDGET / 2;
     assert!(r.now < r.nodes[pending].links[&id].installation_deadline);
     for (n, effect) in held {
         r.nodes[n].effects.push_back(effect);

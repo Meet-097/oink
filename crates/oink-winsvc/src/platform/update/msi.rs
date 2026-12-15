@@ -604,7 +604,7 @@ mod tests {
             } else {
                 let package = result.unwrap();
                 assert_eq!(package.build, 30);
-                let spool = root.path().join("spool.msi");
+                let spool = root.path().join(format!("{name}-spool.msi"));
                 let original = std::fs::read(&path).unwrap();
                 let copied = super::super::local::spool(&path, &spool).unwrap();
                 assert_eq!(copied.sha256, hex(&Sha256::digest(&original)));

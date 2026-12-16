@@ -988,7 +988,14 @@ fn replacement_win_up_without_extended_flag_retires_local_physical_win() {
 
 #[test]
 fn retire_swallowed_defers_inside_keyboard_callback_and_fences_stale_revision() {
+    struct HookThreadGuard(bool);
+    impl Drop for HookThreadGuard {
+        fn drop(&mut self) {
+            IS_HOOK_THREAD.with(|c| c.set(self.0));
+        }
+    }
     let _f = Fixture::new();
+    let _hook_thread = HookThreadGuard(IS_HOOK_THREAD.with(|c| c.replace(true)));
     with_state(|s| {
         s.handler = Arc::new(|_| Disposition::Swallow);
     });

@@ -1576,11 +1576,17 @@ async fn one_sided_offline_removal_and_asymmetric_mutual_removal_allow_repairing
     nodes[0].group.remove_member(nodes[1].identity.id()).unwrap();
     restart(&mut nodes[1]).await;
     let pair = request(&nodes[0], &nodes[1], [98; 16]).await;
+    assert_ne!(
+        nodes[1].group.applied().group,
+        old,
+        "one-sided removed peer must rotate away from the old anchor before PAKE"
+    );
     let code = accept(&nodes[0], &nodes[1], &pair).await;
     submit(&nodes[1], &pair, 1, code);
     complete(&nodes[0], &nodes[1], &pair).await;
     assert!(until(|| ready(&nodes)).await);
-    assert_eq!(nodes[0].group.applied().group, old);
+    assert_eq!(nodes[0].group.applied().group, nodes[1].group.applied().group);
+    assert_eq!(nodes[0].group.members().members.len(), 2);
     stop(&nodes).await;
 
     // 2. Asymmetric mutual removal in a 3-device group: remaining 2-device group stays intact

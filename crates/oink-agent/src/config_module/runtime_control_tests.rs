@@ -1608,6 +1608,30 @@ async fn one_sided_offline_removal_and_asymmetric_mutual_removal_allow_repairing
     nodes[2].group.remove_member(nodes[1].identity.id()).unwrap();
     restart(&mut nodes[0]).await;
     restart(&mut nodes[1]).await;
+    let addresses = nodes
+        .iter()
+        .map(|node| (node.identity.id(), node.links.local_addr()))
+        .collect::<Vec<_>>();
+    for node in &nodes {
+        let local_id = node.identity.id();
+        let peers = addresses.clone();
+        node.group
+            .call(move |owner| {
+                for (peer, address) in peers {
+                    if peer != local_id {
+                        owner.address_book.remember(peer, address).unwrap();
+                        if owner.state.roster().contains(peer) {
+                            owner.links.update_addresses(peer, owner.member_candidates(peer));
+                            owner.dials.entry(peer).or_default().reset(Instant::now());
+                        }
+                    }
+                }
+                owner.tick();
+                Ok(())
+            })
+            .unwrap();
+    }
+    assert!(until(|| ready(&nodes[..2])).await);
 
     let pair = request(&nodes[0], &nodes[2], [97; 16]).await;
     assert_eq!(

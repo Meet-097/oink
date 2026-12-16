@@ -288,13 +288,9 @@ fn matches_served_image(
     let Some(dims) = dimensions else {
         return false;
     };
-    served.iter().any(|(sd, sdims)| {
-        *sdims == dims
-            && match (digest, sd) {
-                (Some(a), Some(b)) => a == *b,
-                _ => false,
-            }
-    })
+    served
+        .iter()
+        .any(|(sd, sdims)| *sdims == dims && digest.zip(*sd).is_some_and(|(a, b)| a == b))
 }
 fn remote_served_image_echo(
     captured: &CapturedIdentity,

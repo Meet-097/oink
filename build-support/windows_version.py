@@ -3,6 +3,7 @@ import ctypes
 from ctypes import wintypes as W
 from pathlib import Path
 import struct
+import time
 
 
 def display_version_resource(data, version):
@@ -56,6 +57,8 @@ def set_display_version(path, version):
         'BeginUpdateResourceW': ([W.LPCWSTR, W.BOOL], W.HANDLE),
         'UpdateResourceW': ([W.HANDLE, ctypes.c_void_p, ctypes.c_void_p, W.WORD, ctypes.c_void_p, W.DWORD], W.BOOL),
         'EndUpdateResourceW': ([W.HANDLE, W.BOOL], W.BOOL),
+        'CreateFileW': ([W.LPCWSTR, W.DWORD, W.DWORD, ctypes.c_void_p, W.DWORD, W.DWORD, W.HANDLE], W.HANDLE),
+        'CloseHandle': ([W.HANDLE], W.BOOL),
     }
     for name, (args, result) in signatures.items():
         function = getattr(kernel, name)
@@ -86,18 +89,46 @@ def set_display_version(path, version):
         kernel.FreeLibrary(module)
     if not resources:
         return False
-    update = kernel.BeginUpdateResourceW(path, False)
-    if not update:
-        raise ctypes.WinError(ctypes.get_last_error())
-    try:
-        for language, data in resources:
-            buffer = ctypes.create_string_buffer(data)
-            if not kernel.UpdateResourceW(update, 16, 1, language, buffer, len(data)):
+    transient_winerrors = {5, 32, 110}
+    invalid_handle = ctypes.c_void_p(-1).value
+    generic_read_write = 0x80000000 | 0x40000000
+
+    def wait_writable(deadline):
+        while True:
+            handle = kernel.CreateFileW(path, generic_read_write, 0, None, 3, 0x80, None)
+            if handle and handle != invalid_handle:
+                kernel.CloseHandle(handle)
+                return
+            error = ctypes.get_last_error()
+            if error not in transient_winerrors or time.monotonic() >= deadline:
+                exc = ctypes.WinError(error)
+                exc.add_note(f'waiting for exclusive write access to {path}')
+                raise exc
+            time.sleep(0.25)
+
+    deadline = time.monotonic() + 45.0
+    attempt = 0
+    while True:
+        wait_writable(deadline)
+        try:
+            update = kernel.BeginUpdateResourceW(path, False)
+            if not update:
                 raise ctypes.WinError(ctypes.get_last_error())
-        if not kernel.EndUpdateResourceW(update, False):
-            raise ctypes.WinError(ctypes.get_last_error())
-        update = None
-    finally:
-        if update:
-            kernel.EndUpdateResourceW(update, True)
-    return True
+            try:
+                for language, data in resources:
+                    buffer = ctypes.create_string_buffer(data)
+                    if not kernel.UpdateResourceW(update, 16, 1, language, buffer, len(data)):
+                        raise ctypes.WinError(ctypes.get_last_error())
+                if not kernel.EndUpdateResourceW(update, False):
+                    raise ctypes.WinError(ctypes.get_last_error())
+                update = None
+            finally:
+                if update:
+                    kernel.EndUpdateResourceW(update, True)
+            return True
+        except OSError as exc:
+            attempt += 1
+            if exc.winerror not in transient_winerrors or (time.monotonic() >= deadline and attempt >= 3):
+                exc.add_note(f'set_display_version failed for {path} after {attempt} attempt(s)')
+                raise
+            time.sleep(min(0.25 * attempt, 2.0))

@@ -28,15 +28,7 @@ struct Packet {
     scanline: i32,
 }
 fn path_uses_split_indices(p: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> bool {
-    if p.flags & windows::Win32::Graphics::Gdi::DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
-        return true;
-    }
-    // SAFETY: both views of these initialized unions are u32.
-    let src = unsafe { p.sourceInfo.Anonymous.modeInfoIdx };
-    // SAFETY: both views of these initialized unions are u32.
-    let tgt = unsafe { p.targetInfo.Anonymous.modeInfoIdx };
-    (src as usize >= mode_count && ((src >> 16) as usize) < mode_count)
-        || (tgt as usize >= mode_count && ((tgt >> 16) as usize) < mode_count)
+    super::arrangement::path_uses_split_indices(p, mode_count)
 }
 #[cfg(test)]
 fn target_index(p: &DISPLAYCONFIG_PATH_INFO) -> u32 {

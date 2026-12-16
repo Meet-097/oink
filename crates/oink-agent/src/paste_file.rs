@@ -381,7 +381,7 @@ pub fn dispatch_shell_args() -> Option<std::process::ExitCode> {
                 core::PCWSTR,
             };
             let message: Vec<u16> = format!("{error:#}").encode_utf16().chain(Some(0)).collect();
-            let title: Vec<u16> = "Oink".encode_utf16().chain(Some(0)).collect();
+            let title: Vec<u16> = "Mink".encode_utf16().chain(Some(0)).collect();
             // SAFETY: both UTF-16 strings are terminated and live for the modal call.
             unsafe {
                 MessageBoxW(

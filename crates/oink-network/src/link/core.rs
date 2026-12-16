@@ -398,18 +398,32 @@ impl Core {
             return;
         }
         self.observe_peer_boot(boot, now);
-        if self.selected_connection(boot.device_id).is_some() {
-            tracing::info!(target: "oink_link_diagnostics", kind = "connection_step", peer_id = boot.device_id.to_hex().as_str(), operation = diagnostics::hex(&connection.random).as_str(), stage = "selection", result = "failed", reason = "superseded", "Connection rejected");
-            self.send(
-                connection,
-                0,
-                LinkMsg::ConnectionReject {
-                    id: connection,
-                    reason: Refusal::Superseded,
-                },
-            );
-            self.effects.push_back(Effect::CloseConnection(connection));
-            return;
+        if let Some(selected) = self.selected_connection(boot.device_id) {
+            let stale_silent = self
+                .links
+                .values()
+                .find(|l| l.hop.connection_id == selected)
+                .is_some_and(|l| {
+                    l.installed
+                        && l.cutover.is_none()
+                        && now.saturating_duration_since(l.heartbeat.progress) >= HEARTBEAT_INTERVAL * 3
+                });
+            if stale_silent {
+                self.connection_lost(selected, now);
+                self.effects.push_back(Effect::CloseConnection(selected));
+            } else {
+                tracing::info!(target: "oink_link_diagnostics", kind = "connection_step", peer_id = boot.device_id.to_hex().as_str(), operation = diagnostics::hex(&connection.random).as_str(), stage = "selection", result = "failed", reason = "superseded", "Connection rejected");
+                self.send(
+                    connection,
+                    0,
+                    LinkMsg::ConnectionReject {
+                        id: connection,
+                        reason: Refusal::Superseded,
+                    },
+                );
+                self.effects.push_back(Effect::CloseConnection(connection));
+                return;
+            }
         }
         let arrival = self.number();
         self.candidates.insert(

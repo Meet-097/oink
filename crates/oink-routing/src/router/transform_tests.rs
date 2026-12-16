@@ -1065,3 +1065,50 @@ fn forwarded_replacement_local_up_also_retires_the_local_physical_observation() 
     assert!(!source.lock_escape_keys.contains(&KeyCode::LEFT_GUI));
     assert!(!source.keyboard_pointer_modifiers().contains(&KeyCode::LEFT_GUI));
 }
+
+#[test]
+fn retarget_modifiers_retires_swallowed_modifiers_only_on_windows() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    let mut source = router(Os::Mac);
+    source.test_connect(SOURCE, 0);
+    let retired = Arc::new(AtomicU8::new(0));
+    let retired_cb = retired.clone();
+    source.set_swallowed_modifier_retire(Arc::new(move |mask| {
+        retired_cb.store(mask, Ordering::Release);
+    }));
+    source.holder = SOURCE;
+    assert_eq!(physical(&mut source, KeyCode::LEFT_CTRL, true), Disposition::Swallow);
+    source.drain_outputs();
+    source.holder = ME;
+    source.retarget_modifiers();
+    assert_eq!(retired.load(Ordering::Acquire), 0);
+}
+
+#[test]
+fn retarget_modifiers_preserves_held_lock_escape_modifier_without_retiring_swallowed() {
+    use std::sync::atomic::{AtomicU8, Ordering};
+    const PEER_B: DeviceId = DeviceId([3; 32]);
+    let mut source = router(Os::Windows);
+    source.test_connect(SOURCE, 0);
+    source.test_connect(PEER_B, 0);
+    source.set_hotkeys(vec![HotkeyBinding {
+        chord: Chord {
+            mods: Mods::ALT,
+            key: KeyCode::LEFT_ALT,
+        },
+        action: "lock_escape".into(),
+    }]);
+    let retired = Arc::new(AtomicU8::new(0));
+    let retired_cb = retired.clone();
+    source.set_swallowed_modifier_retire(Arc::new(move |mask| {
+        retired_cb.store(mask, Ordering::Release);
+    }));
+    source.holder = PEER_B;
+    source.keys.insert(KeyCode::LEFT_ALT, vec![Target::Remote(SOURCE)]);
+    source.physical_keys.insert(KeyCode::LEFT_ALT);
+    source.lock_escape_keys.insert(KeyCode::LEFT_ALT);
+    source.retarget_modifiers();
+    assert_eq!(retired.load(Ordering::Acquire), 0);
+    assert_eq!(source.keys.get(&KeyCode::LEFT_ALT), Some(&vec![Target::Dropped]));
+    assert!(source.lock_escape_keys.contains(&KeyCode::LEFT_ALT));
+}

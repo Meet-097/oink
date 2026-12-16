@@ -8,8 +8,8 @@ pub enum TrayPaint {
 }
 
 pub fn svg(look: TrayLook, paint: TrayPaint) -> String {
-    let (mac, pointer, tail, badge): (bool, String, String, String) = match paint {
-        TrayPaint::MacTemplate => (true, "#000000".into(), "#000000".into(), "#000000".into()),
+    let (pointer, tail, badge): (String, String, String) = match paint {
+        TrayPaint::MacTemplate => ("#000000".into(), "#000000".into(), "#000000".into()),
         TrayPaint::Windows {
             dark,
             accent: [r, g, b],
@@ -20,34 +20,21 @@ pub fn svg(look: TrayLook, paint: TrayPaint) -> String {
             } else {
                 accent.clone()
             };
-            (false, if dark { "#F2F3F5" } else { "#1B1E28" }.into(), accent, badge)
+            (if dark { "#F2F3F5" } else { "#1B1E28" }.into(), accent, badge)
         }
     };
-    let (area, tail_path, pointer_path) = if mac {
-        (
-            r#"<path d="M1 1L1 10.4L8.4 7.6Z"/>"#.to_owned(),
-            format!(
-                r#"<path d="M4.5 9C4.5 12.3 7.8 14 12 14A2 2 0 1 0 10 12" fill="none" stroke="{tail}" stroke-width="2" stroke-linecap="round"/>"#
-            ),
-            format!(
-                r#"<path d="M1 1L1 10.4L8.4 7.6Z" fill="{}" stroke="{pointer}" stroke-width="{}" stroke-linejoin="round"/>"#,
-                if look.solid { &pointer } else { "none" },
-                if look.solid { "1" } else { "1.3" }
-            ),
-        )
-    } else {
-        let path = "M9 6V39L33.5 29.5Q23.5 15.5 9 6Z";
-        (
-            format!(r#"<path transform="scale(.25) translate(0 1.5)" d="{path}"/>"#),
-            format!(
-                r#"<path transform="scale(.25) translate(0 1.5)" d="M20.5 32C20.5 46 31 54.5 45 54.5A9.5 9.5 0 1 0 36.3 41.2" fill="none" stroke="{tail}" stroke-width="5.5" stroke-linecap="round"/>"#
-            ),
-            format!(
-                r#"<path transform="scale(.25) translate(0 1.5)" d="{path}" fill="{}" stroke="{pointer}" stroke-width="5" stroke-linejoin="round"/>"#,
-                if look.solid { &pointer } else { "none" }
-            ),
-        )
-    };
+    let wings = "M1.8 13.6V2.8L6.2 7.4V13.6Z M14.2 13.6V2.8L9.8 7.4V13.6Z";
+    let (area, tail_path, pointer_path) = (
+        format!(r#"<path d="{wings}"/>"#),
+        format!(
+            r#"<path d="M3.8 5.0L8.0 9.6L12.2 5.0" fill="none" stroke="{tail}" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/>"#
+        ),
+        format!(
+            r#"<path d="{wings}" fill="{}" stroke="{pointer}" stroke-width="{}" stroke-linejoin="round"/>"#,
+            if look.solid { &pointer } else { "none" },
+            if look.solid { "0.8" } else { "1.35" }
+        ),
+    );
     let badge_mask = match look.state {
         TrayState::Locked => {
             r##"<g transform="translate(8.75 -0.45) scale(.55)" fill="#fff"><path d="M4.3 6.6V4.6a2.7 2.7 0 0 1 5.4 0v2" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round"/><rect x="2.4" y="6.2" width="9.2" height="7" rx="1.8"/><circle cx="7" cy="9.7" r="1.15" fill="#000"/></g>"##

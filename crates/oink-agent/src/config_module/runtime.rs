@@ -22,7 +22,7 @@ use oink_protocol::v1::{
     schema::{WireDto, WireValue},
 };
 use std::{
-    collections::{HashMap, VecDeque},
+    collections::{HashMap, HashSet, VecDeque},
     sync::Mutex,
     time::{Instant, SystemTime, UNIX_EPOCH},
 };
@@ -152,7 +152,7 @@ struct Dial {
     requested: bool,
     // Keep readiness through close(), which removes the session before Lost.
     ready_link: Option<LinkId>,
-    redial_connecting: Option<SocketAddr>,
+    revocation_recovery: Option<(LinkId, Option<SocketAddr>)>,
 }
 impl Dial {
     fn lost(&mut self, link: LinkId, now: Instant) {
@@ -189,6 +189,7 @@ impl Dial {
         // The larger-ID delay only applies to the initial round, never to an
         // explicit recovery signal such as Lost, interface change or wake.
         self.started = true;
+        self.revocation_recovery = None;
     }
     /// Failures are reset by success, a lost ready link, wake, a network change and
     /// a changed discovery beacon; only the timed retry after a failure is background.
@@ -250,6 +251,8 @@ pub(super) struct Owner {
     dials: BTreeMap<DeviceId, Dial>,
     queries: HashMap<String, Query>,
     connecting: HashMap<PairId, Connecting>,
+    revocation_retried_queries: HashSet<String>,
+    revocation_retried_connecting: HashSet<PairId>,
     endpoints: HashMap<PairId, api::PairEndpoint>,
     local_terminal: VecDeque<api::PairView>,
     operations: VecDeque<(String, String, serde_json::Value)>,
@@ -540,6 +543,8 @@ impl Owner {
             dials: BTreeMap::new(),
             queries: HashMap::new(),
             connecting: HashMap::new(),
+            revocation_retried_queries: HashSet::new(),
+            revocation_retried_connecting: HashSet::new(),
             endpoints: HashMap::new(),
             local_terminal: VecDeque::new(),
             operations: VecDeque::new(),
@@ -844,6 +849,17 @@ impl Owner {
             }
             ConfigEvent::Lost { link, peer, path, .. } => {
                 self.drop_link(link);
+                let recovery = self.dials.get_mut(&peer).and_then(|dial| {
+                    if dial
+                        .revocation_recovery
+                        .as_ref()
+                        .is_some_and(|(expected, _)| *expected == link)
+                    {
+                        dial.revocation_recovery.take().map(|(_, address)| address)
+                    } else {
+                        None
+                    }
+                });
                 // A delayed retirement must not change the replacement's retry
                 // state (including an inbound replacement still admitting C0).
                 if self
@@ -853,20 +869,8 @@ impl Owner {
                 {
                     return;
                 }
-                if let Some(address) = self
-                    .dials
-                    .get_mut(&peer)
-                    .and_then(|dial| dial.redial_connecting.take())
-                    && !self.sleeping
-                    && self.connecting.values().any(|c| c.device == peer)
-                {
-                    match self
-                        .links
-                        .dial(peer, vec![address], DialMode::DirectOnly, DialOrigin::Initial)
-                    {
-                        Ok(()) | Err(oink_network::link::DialRefused::AlreadyLinked) => {}
-                        Err(_) => self.fail_connecting(peer, dto::PairCode::Unreachable),
-                    }
+                if let Some(address) = recovery {
+                    self.run_revocation_recovery(peer, address);
                 }
                 let dial = self.dials.entry(peer).or_default();
                 dial.last_relayed = matches!(path, LinkPath::Relayed { .. });
@@ -1027,6 +1031,88 @@ impl Owner {
         let session = self.sessions.get(&selected.link)?;
         (session.peer_boot == selected.peer_boot && !session.departing).then_some((selected.link, session))
     }
+    pub(crate) fn schedule_revocation_recovery(
+        &mut self,
+        id: LinkId,
+        peer: DeviceId,
+        remote: Option<SocketAddr>,
+    ) {
+        self.revocation_retried_queries
+            .retain(|qid| self.queries.contains_key(qid));
+        self.revocation_retried_connecting
+            .retain(|pid| self.connecting.contains_key(pid));
+        let needs_query = self.queries.iter().any(|(query_id, q)| {
+            !q.released
+                && q.boot.is_none()
+                && !self.revocation_retried_queries.contains(query_id)
+                && (q.peer == Some(peer) || remote == Some(q.address))
+        });
+        let needs_connecting = self.connecting.iter().any(|(pair_id, c)| {
+            c.device == peer && !self.revocation_retried_connecting.contains(pair_id)
+        });
+        if !needs_query && !needs_connecting {
+            return;
+        }
+        let addr = remote.or_else(|| {
+            self.nearby
+                .get(&peer)
+                .and_then(|s| s.sighting.addrs.first())
+                .copied()
+        });
+        self.dials.entry(peer).or_default().revocation_recovery = Some((id, addr));
+    }
+
+    fn run_revocation_recovery(&mut self, peer: DeviceId, remote: Option<SocketAddr>) {
+        let reprobe = self
+            .queries
+            .iter()
+            .filter(|(query_id, q)| {
+                !q.released
+                    && q.boot.is_none()
+                    && !self.revocation_retried_queries.contains(*query_id)
+                    && (q.peer == Some(peer) || remote == Some(q.address))
+            })
+            .map(|(query_id, q)| (query_id.clone(), q.generation, q.address))
+            .collect::<Vec<_>>();
+        for (query_id, generation, address) in reprobe {
+            self.revocation_retried_queries.insert(query_id.clone());
+            let links = self.links.clone();
+            let incoming = self.incoming_tx.clone();
+            tokio::spawn(async move {
+                let result = links.probe_address(address).await;
+                let _ = incoming.send(Incoming::Probe {
+                    operation: query_id,
+                    generation,
+                    result,
+                });
+            });
+        }
+        if !self.sleeping {
+            let connecting_ids = self
+                .connecting
+                .iter()
+                .filter(|(pair_id, c)| {
+                    c.device == peer && !self.revocation_retried_connecting.contains(*pair_id)
+                })
+                .map(|(pair_id, _)| *pair_id)
+                .collect::<Vec<_>>();
+            if !connecting_ids.is_empty() {
+                for pair_id in connecting_ids {
+                    self.revocation_retried_connecting.insert(pair_id);
+                }
+                if let Some(address) = remote {
+                    match self
+                        .links
+                        .dial(peer, vec![address], DialMode::DirectOnly, DialOrigin::Initial)
+                    {
+                        Ok(()) | Err(oink_network::link::DialRefused::AlreadyLinked) => {}
+                        Err(_) => self.fail_connecting(peer, dto::PairCode::Unreachable),
+                    }
+                }
+            }
+        }
+    }
+
     fn close(&mut self, id: LinkId, reason: Disconnect) {
         self.links.disconnect(id, reason);
         self.drop_link(id);
@@ -1166,6 +1252,8 @@ impl Owner {
                     session.sent = Some(self.state.clone());
                     session.arm_deadline(Duration::from_millis(200));
                     self.send(id, request)?;
+                    let remote = self.sessions.get(&id).and_then(|s| s.remote);
+                    self.schedule_revocation_recovery(id, peer.device_id, remote);
                 } else {
                     self.sessions
                         .get_mut(&id)
@@ -1272,6 +1360,8 @@ impl Owner {
                     if mutual {
                         self.fresh_after_revocation().map_err(|_| v1::ErrorCode::StateConflict)?;
                     }
+                    let remote = self.sessions.get(&id).and_then(|s| s.remote);
+                    self.schedule_revocation_recovery(id, peer.device_id, remote);
                     return Ok(());
                 }
                 if let Some(candidate) =
@@ -1309,9 +1399,8 @@ impl Owner {
                     let same =
                         self.sessions[&id].peer.as_ref().expect("greeting").anchor()? == self.state.roster().anchor();
                     let sent = self.sessions[&id].sent.clone();
-                    let mutual = same
+                    let peer_removed_us = same
                         && self.state.roster().next_epoch(peer.device_id)? > 1
-                        && self.state.roster().members().count() == 1
                         && admission::mutual_removal_reply(
                             &self.state,
                             sent.as_ref(),
@@ -1321,42 +1410,22 @@ impl Owner {
                             hash,
                         )
                         .unwrap_or(false);
-                    if mutual {
+                    let local_solo = self.state.roster().members().count() == 1;
+                    let peer_solo = self.sessions[&id]
+                        .peer
+                        .as_ref()
+                        .expect("greeting")
+                        .greeting
+                        .advert()?
+                        .count()?
+                        == 1;
+                    if peer_removed_us && (local_solo || peer_solo) {
                         let remote = self.sessions.get(&id).and_then(|s| s.remote);
-                        self.fresh_after_revocation().map_err(|_| v1::ErrorCode::StateConflict)?;
+                        if local_solo {
+                            self.fresh_after_revocation().map_err(|_| v1::ErrorCode::StateConflict)?;
+                        }
+                        self.schedule_revocation_recovery(id, peer.device_id, remote);
                         self.close(id, Disconnect::MemberRemoved);
-                        let reprobe = self
-                            .queries
-                            .iter()
-                            .filter(|(_, q)| {
-                                !q.released
-                                    && q.boot.is_none()
-                                    && (q.peer == Some(peer.device_id) || remote == Some(q.address))
-                            })
-                            .map(|(query_id, q)| (query_id.clone(), q.generation, q.address))
-                            .collect::<Vec<_>>();
-                        for (query_id, generation, address) in reprobe {
-                            let links = self.links.clone();
-                            let incoming = self.incoming_tx.clone();
-                            tokio::spawn(async move {
-                                let result = links.probe_address(address).await;
-                                let _ = incoming.send(Incoming::Probe {
-                                    operation: query_id,
-                                    generation,
-                                    result,
-                                });
-                            });
-                        }
-                        if self.connecting.values().any(|c| c.device == peer.device_id)
-                            && let Some(address) = remote.or_else(|| {
-                                self.nearby
-                                    .get(&peer.device_id)
-                                    .and_then(|s| s.sighting.addrs.first())
-                                    .copied()
-                            })
-                        {
-                            self.dials.entry(peer.device_id).or_default().redial_connecting = Some(address);
-                        }
                         return Ok(());
                     }
                 }

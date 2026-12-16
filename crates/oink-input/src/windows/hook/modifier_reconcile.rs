@@ -9,10 +9,34 @@ use windows::Win32::UI::Input::KeyboardAndMouse::GetAsyncKeyState;
 thread_local! {
     static KEYBOARD_DEPTH: Cell<u32> = const { Cell::new(0) };
     static KEYBOARD_REVISION: Cell<u64> = const { Cell::new(0) };
+    static SWALLOWED_REVISION: Cell<u64> = const { Cell::new(0) };
+    static SHARED_SWALLOWED_REVISION: std::cell::RefCell<Option<std::sync::Arc<std::sync::atomic::AtomicU64>>> =
+        const { std::cell::RefCell::new(None) };
+    static PENDING_RETIRE_SWALLOWED: Cell<(u8, u64)> = const { Cell::new((0, 0)) };
     // Must survive a synthetic callback reentering while State is borrowed.
     static INVALIDATED: Cell<u8> = const { Cell::new(0) };
 }
 const VKS: [i32; 8] = [0xa2, 0xa0, 0xa4, 0x5b, 0xa3, 0xa1, 0xa5, 0x5c];
+
+pub(super) fn attach_swallowed_revision(shared: Option<std::sync::Arc<std::sync::atomic::AtomicU64>>) {
+    let next = SWALLOWED_REVISION.get();
+    if let Some(ref counter) = shared {
+        counter.store(next, std::sync::atomic::Ordering::Release);
+    }
+    SHARED_SWALLOWED_REVISION.with(|slot| *slot.borrow_mut() = shared);
+}
+pub(super) fn swallowed_revision() -> u64 {
+    SWALLOWED_REVISION.get()
+}
+fn bump_swallowed_revision() {
+    let next = SWALLOWED_REVISION.get().wrapping_add(1);
+    SWALLOWED_REVISION.set(next);
+    SHARED_SWALLOWED_REVISION.with(|slot| {
+        if let Some(counter) = slot.borrow().as_ref() {
+            counter.store(next, std::sync::atomic::Ordering::Release);
+        }
+    });
+}
 
 pub(super) struct KeyboardCallback;
 impl KeyboardCallback {
@@ -24,7 +48,14 @@ impl KeyboardCallback {
 }
 impl Drop for KeyboardCallback {
     fn drop(&mut self) {
-        KEYBOARD_DEPTH.update(|n| n - 1);
+        let remaining = KEYBOARD_DEPTH.get().saturating_sub(1);
+        KEYBOARD_DEPTH.set(remaining);
+        if remaining == 0 {
+            let (pending_mask, pending_rev) = PENDING_RETIRE_SWALLOWED.replace((0, 0));
+            if pending_mask != 0 {
+                let _ = retire_swallowed(pending_mask, pending_rev);
+            }
+        }
     }
 }
 pub(super) fn invalidate(vk: u32) {
@@ -38,15 +69,24 @@ pub(super) fn invalidate(vk: u32) {
         _ => crate::windows_keyboard_trace::modifier(vk),
     };
     if bit != 0 {
+        bump_swallowed_revision();
         INVALIDATED.update(|mask| mask | bit);
         with_state(|st| st.passed_modifiers.invalidate(bit));
     }
 }
 pub(super) fn physical_entry(vk: u32, down: bool) {
+    if matches!(vk, 0x10..=0x12) {
+        bump_swallowed_revision();
+        if !down {
+            invalidate(vk);
+        }
+        return;
+    }
     let bit = crate::windows_keyboard_trace::modifier(vk);
     if bit == 0 {
         return;
     }
+    bump_swallowed_revision();
     if !down {
         invalidate(vk);
     } else {
@@ -155,15 +195,31 @@ fn retire(requested: u8, system_down: Option<u8>) -> u8 {
     released
 }
 
-pub(super) fn retire_swallowed(mask: u8) -> bool {
+pub(super) fn retire_swallowed(mask: u8, expected_revision: u64) -> bool {
     if mask == 0 {
         return true;
     }
-    if !on_hook_thread() || KEYBOARD_DEPTH.get() != 0 {
+    if !on_hook_thread() {
         return false;
     }
+    if SWALLOWED_REVISION.get() != expected_revision {
+        return true;
+    }
+    if KEYBOARD_DEPTH.get() != 0 {
+        PENDING_RETIRE_SWALLOWED.update(|(pending, rev)| {
+            if rev == expected_revision {
+                (pending | mask, expected_revision)
+            } else {
+                (mask, expected_revision)
+            }
+        });
+        return true;
+    }
     with_state(|st| {
-        if KEYBOARD_DEPTH.get() != 0 || !st.continuity.available() {
+        if KEYBOARD_DEPTH.get() != 0
+            || SWALLOWED_REVISION.get() != expected_revision
+            || !st.continuity.available()
+        {
             return;
         }
         let mut retired = 0u8;

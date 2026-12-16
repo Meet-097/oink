@@ -1479,3 +1479,56 @@ fn every_dial_that_reaches_ready_is_a_setup_sample() {
         assert!(events.contains(&Measurement::Setup(Outcome::Ready)), "{origin:?}");
     }
 }
+
+#[test]
+fn fresh_connection_supersedes_silent_selected_link_before_heartbeat_timeout() {
+    let mut r = Rig::new(2);
+    r.connect(0, 1);
+    r.pump();
+    r.ready(0, 1);
+    let link = r.link(0, 1);
+    let old_conn = r.nodes[0].links[&link].hop.connection_id;
+    assert!(r.nodes[0].links[&link].installed);
+
+    let before_threshold = r.now + HEARTBEAT_INTERVAL;
+    let conn_early = ConnectionId {
+        initiator_boot: r.nodes[1].boot,
+        random: [7; 16],
+    };
+    r.nodes[0].authenticated(r.nodes[1].boot, conn_early, before_threshold);
+    assert!(r.nodes[0].effects.iter().any(|e| matches!(
+        e,
+        Effect::Control {
+            connection,
+            message,
+            ..
+        } if *connection == conn_early
+            && matches!(message.as_ref(), LinkMsg::ConnectionReject { reason: Refusal::Superseded, .. })
+    )));
+    assert!(r.nodes[0].effects.iter().any(|e| matches!(e, Effect::CloseConnection(c) if *c == conn_early)));
+    r.nodes[0].effects.clear();
+
+    let silent_at = r.now + HEARTBEAT_INTERVAL * 3;
+    let conn_fresh = ConnectionId {
+        initiator_boot: r.nodes[1].boot,
+        random: [8; 16],
+    };
+    r.nodes[0].authenticated(r.nodes[1].boot, conn_fresh, silent_at);
+    assert!(!r.nodes[0].effects.iter().any(|e| matches!(
+        e,
+        Effect::Control {
+            connection,
+            ..
+        } if *connection == conn_fresh
+    )));
+    assert!(r.nodes[0].effects.iter().any(|e| matches!(e, Effect::CloseConnection(c) if *c == old_conn)));
+    assert!(!r.nodes[0].selected_connection_id(old_conn));
+    assert_eq!(r.nodes[0].connection_boot(conn_fresh), Some(r.nodes[1].boot));
+
+    r.nodes[1].connection_lost(old_conn, silent_at);
+    r.nodes[1].authenticated(r.nodes[0].boot, conn_fresh, silent_at);
+    r.connections.insert(conn_fresh, (1, 0));
+    r.now = silent_at;
+    r.pump();
+    r.ready(0, 1);
+}

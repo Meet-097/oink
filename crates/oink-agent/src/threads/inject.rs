@@ -701,7 +701,7 @@ pub(crate) fn start_with_trace(
     released: Box<dyn Fn(DeviceId) + Send>,
     trace: Option<std::sync::Arc<crate::diagnostics::input_trace::InputTrace>>,
 ) -> std::io::Result<InjectHandle> {
-    let timing = oink_input::timing::InjectionTiming::new(CAPACITY);
+    let timing = oink_input::timing::InjectionTiming::new(CAPACITY + 1);
     let measured = timing.clone();
     let queue = std::sync::Arc::new(crossbeam_queue::ArrayQueue::<Queued>::new(CAPACITY));
     let input = queue.clone();
@@ -967,6 +967,7 @@ pub(crate) fn start_with_trace(
                     }
                     continue;
                 }
+                let mut queued_discarded = false;
                 if !queued.first_motion
                     && let InjectItem::Inject {
                         event:
@@ -976,20 +977,35 @@ pub(crate) fn start_with_trace(
                         from,
                     } = queued.item
                 {
-                    while let Some(next) = input.pop() {
+                    for _ in 0..CAPACITY {
+                        let Some(next) = input.pop() else {
+                            break;
+                        };
                         let next_valid = (native.input_safety().accepts(next.safety)
                             && !suspend_request.load(std::sync::atomic::Ordering::Acquire))
                             || !session_sensitive(&next.item);
+                        let queued_valid = native.input_safety().accepts(queued.safety)
+                            && !suspend_request.load(std::sync::atomic::Ordering::Acquire);
                         if !next_valid {
                             if input.len() == CAPACITY / 2
                                 && let Some(wake) = input_wake.get()
                             {
                                 wake();
                             }
+                            if !queued_valid {
+                                queued_discarded = true;
+                                break;
+                            }
                             continue;
+                        }
+                        if !queued_valid {
+                            deferred = Some(next);
+                            queued_discarded = true;
+                            break;
                         }
                         if next.safety == queued.safety
                             && !next.first_motion
+                            && next.pointer_scope == queued.pointer_scope
                             && let InjectItem::Inject {
                                 event: next_event,
                                 from: next_from,
@@ -1025,12 +1041,10 @@ pub(crate) fn start_with_trace(
                                 _ => false,
                             };
                             if merged {
-                                queued.at = next.at;
-                                queued.source_time = next.source_time;
-                                queued.pointer_scope = next.pointer_scope;
-                                queued.report = next.report;
-                                queued.crossing = next.crossing;
-                                queued._pending = next._pending;
+                                // Keep earliest queued.at and queued._pending so backlog and pending-age tracking remain accurate.
+                                queued.source_time = next.source_time.or(queued.source_time);
+                                queued.report = queued.report.or(next.report);
+                                queued.crossing = queued.crossing.or(next.crossing);
                                 if input.len() == CAPACITY / 2
                                     && let Some(wake) = input_wake.get()
                                 {
@@ -1042,6 +1056,14 @@ pub(crate) fn start_with_trace(
                         deferred = Some(next);
                         break;
                     }
+                }
+                if queued_discarded {
+                    if input.len() == CAPACITY / 2
+                        && let Some(wake) = input_wake.get()
+                    {
+                        wake();
+                    }
+                    continue;
                 }
                 let started = now;
                 let waited = started.saturating_duration_since(queued.at);
@@ -2257,6 +2279,93 @@ mod tests {
                     pressed: true,
                 },
             ]
+        );
+    }
+
+    #[test]
+    fn queued_pointer_motions_do_not_coalesce_across_pointer_scopes() {
+        use std::sync::mpsc;
+        let backend = std::sync::Arc::new(oink_test_support::input::FakeInput::new());
+        let handle = start_with_backend(backend.clone(), Box::new(|_| {})).unwrap();
+        let peer = DeviceId([1; 32]);
+        let (started, ready) = mpsc::sync_channel(1);
+        let (finish, wait) = mpsc::sync_channel(1);
+        let (reply, result) = mpsc::sync_channel(1);
+        handle.push(InjectItem::LocalUnlock(crate::auto_unlock::typing::Job::new(
+            Box::new(move |_| {
+                started.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            }),
+            reply,
+        )));
+        ready.recv().unwrap();
+        handle.pointer_scope(1);
+        handle.push(InjectItem::Inject {
+            from: Some(peer),
+            event: InjectEvent::MoveTo {
+                pos: Point::new(10.0, 20.0),
+            },
+        });
+        handle.pointer_scope(2);
+        handle.push(InjectItem::Inject {
+            from: Some(peer),
+            event: InjectEvent::MoveTo {
+                pos: Point::new(30.0, 40.0),
+            },
+        });
+        finish.send(()).unwrap();
+        result.recv().unwrap().unwrap();
+        let _ = handle.read_cursor(2).recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            backend.take_injected(),
+            vec![
+                InjectEvent::MoveTo {
+                    pos: Point::new(10.0, 20.0),
+                },
+                InjectEvent::MoveTo {
+                    pos: Point::new(30.0, 40.0),
+                },
+            ]
+        );
+    }
+
+    #[test]
+    fn timing_reservation_supports_capacity_plus_two_live_slots() {
+        use std::sync::mpsc;
+        let backend = std::sync::Arc::new(oink_test_support::input::FakeInput::new());
+        let handle = start_with_backend(backend.clone(), Box::new(|_| {})).unwrap();
+        let peer = DeviceId([1; 32]);
+        let (started, ready) = mpsc::sync_channel(1);
+        let (finish, wait) = mpsc::sync_channel(1);
+        let (reply, result) = mpsc::sync_channel(1);
+        handle.push(InjectItem::LocalUnlock(crate::auto_unlock::typing::Job::new(
+            Box::new(move |_| {
+                started.send(()).unwrap();
+                wait.recv().unwrap();
+                Ok(())
+            }),
+            reply,
+        )));
+        ready.recv().unwrap();
+        for i in 1..=CAPACITY {
+            handle.push(InjectItem::Inject {
+                from: Some(peer),
+                event: InjectEvent::MoveTo {
+                    pos: Point::new(i as f64, 0.0),
+                },
+            });
+        }
+        let extra = handle.timing().pending(std::time::Instant::now());
+        drop(extra);
+        finish.send(()).unwrap();
+        result.recv().unwrap().unwrap();
+        let _ = handle.read_cursor(0).recv_timeout(std::time::Duration::from_secs(2)).unwrap();
+        assert_eq!(
+            backend.take_injected(),
+            vec![InjectEvent::MoveTo {
+                pos: Point::new(CAPACITY as f64, 0.0),
+            }]
         );
     }
 }

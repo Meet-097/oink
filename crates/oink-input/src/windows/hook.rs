@@ -132,7 +132,7 @@ pub(crate) enum Command {
     ),
     CancelTouchpad(mpsc::SyncSender<()>),
     Contacts(oink_foundation::contacts::Frame, mpsc::SyncSender<bool>),
-    RetireSwallowedModifiers(u8),
+    RetireSwallowedModifiers(u8, u64),
     Stop,
 }
 
@@ -289,6 +289,7 @@ pub(crate) struct HookHandle {
     cmd: mpsc::Sender<Command>,
     done: mpsc::Receiver<()>,
     join: Option<JoinHandle<()>>,
+    swallowed_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
 }
 
 /// 线程内状态的对外快照（诊断）。
@@ -436,7 +437,7 @@ pub(crate) fn reconcile_passed_modifiers(candidates: u8) -> u8 {
 }
 
 pub(crate) fn retire_swallowed_modifiers_here(mask: u8) -> bool {
-    modifier_reconcile::retire_swallowed(mask)
+    modifier_reconcile::retire_swallowed(mask, modifier_reconcile::swallowed_revision())
 }
 
 pub(crate) fn on_hook_thread() -> bool {
@@ -601,7 +602,8 @@ impl HookHandle {
         self.post(Command::RelativeCapture(enabled))
     }
     pub(crate) fn retire_swallowed_modifiers(&self, mask: u8) -> Result<(), InputError> {
-        self.post(Command::RetireSwallowedModifiers(mask))
+        let rev = self.swallowed_revision.load(Ordering::Acquire);
+        self.post(Command::RetireSwallowedModifiers(mask, rev))
     }
     pub(crate) fn spawn(handler: EventHandler) -> Result<Self, InputError> {
         Self::spawn_inner(handler, None)
@@ -626,11 +628,20 @@ impl HookHandle {
         let (cmd_tx, cmd_rx) = mpsc::channel();
         let (ready_tx, ready_rx) = mpsc::channel::<Result<u32, String>>();
         let (done_tx, done_rx) = mpsc::channel();
+        let swallowed_revision = std::sync::Arc::new(std::sync::atomic::AtomicU64::new(0));
+        let thread_swallowed_revision = swallowed_revision.clone();
         let join = std::thread::Builder::new()
             .name("oink-input-hook".into())
             .spawn(move || {
                 CAPTURE_THREADS.fetch_add(1, Ordering::AcqRel);
-                run(handler, cmd_rx, ready_tx, owner, observations);
+                run(
+                    handler,
+                    cmd_rx,
+                    ready_tx,
+                    owner,
+                    observations,
+                    thread_swallowed_revision,
+                );
                 // run removes both LL hooks, Raw Input and owner windows before
                 // acknowledging stop. A timed-out stop must not claim detachment.
                 CAPTURE_THREADS.fetch_sub(1, Ordering::AcqRel);
@@ -647,6 +658,7 @@ impl HookHandle {
             cmd: cmd_tx,
             done: done_rx,
             join: Some(join),
+            swallowed_revision,
         })
     }
 
@@ -735,8 +747,17 @@ fn run(
     ready: mpsc::Sender<Result<u32, String>>,
     owner: Option<Box<dyn crate::capture_loop::CaptureLoop>>,
     observations: Option<std::sync::Arc<observations::State>>,
+    swallowed_revision: std::sync::Arc<std::sync::atomic::AtomicU64>,
 ) {
     IS_HOOK_THREAD.with(|c| c.set(true));
+    struct SwallowedRevisionGuard;
+    impl Drop for SwallowedRevisionGuard {
+        fn drop(&mut self) {
+            modifier_reconcile::attach_swallowed_revision(None);
+        }
+    }
+    modifier_reconcile::attach_swallowed_revision(Some(swallowed_revision));
+    let _swallowed_revision_guard = SwallowedRevisionGuard;
     let mouse_keys = super::mouse_keys::Worker::new();
     let _dpi = ThreadDpiGuard::per_monitor_v2();
     // Numeric scheduling/status records leave through snapshots; formatting must never
@@ -1026,8 +1047,8 @@ fn process_commands() {
             Some(Command::Contacts(frame, reply)) => {
                 let _ = reply.send(contacts_here(&frame));
             }
-            Some(Command::RetireSwallowedModifiers(mask)) => {
-                let _ = modifier_reconcile::retire_swallowed(mask);
+            Some(Command::RetireSwallowedModifiers(mask, rev)) => {
+                let _ = modifier_reconcile::retire_swallowed(mask, rev);
             }
             Some(Command::Touchpad(pixels, dpi, phase, reply)) => {
                 let remaining = touchpad_here(pixels, dpi, phase).unwrap_or((1.0, 1.0));
@@ -1911,11 +1932,11 @@ impl State {
 
     /// 回到本机后的第一秒：经过钩子的移动是否从落点出发（检测日志，不改变事件的处理）。
     fn watch_after_restore(&mut self, info: &MSLLHOOKSTRUCT) {
-        if matches!(self.mode, CaptureMode::Local) && self.hider.is_hidden() {
-            self.uncover(self.transitions);
-        }
         if self.restoring_from_marker.is_some() {
             return; // The marker callback precedes the native cursor commit.
+        }
+        if matches!(self.mode, CaptureMode::Local) && self.hider.is_hidden() {
+            self.uncover(self.transitions);
         }
         let Some(w) = self.restore_watch.as_mut() else {
             return;
@@ -2889,6 +2910,11 @@ unsafe extern "system" fn keyboard_proc(code: i32, wparam: WPARAM, lparam: LPARA
     r
 }
 
+pub(super) fn is_fake_shift(info: &KBDLLHOOKSTRUCT) -> bool {
+    let shift_scan = matches!(info.scanCode & 0xff, 0x2a | 0x36);
+    shift_scan && (info.scanCode & 0x200 != 0 || info.vkCode == 0xff)
+}
+
 /// Translate LL-hook metadata, not Raw Input's MakeCode/RI_KEY_E0 pair.
 fn keyboard_scancode(info: &KBDLLHOOKSTRUCT) -> Option<u16> {
     // Windows' layout table marks real RShift (T36) KBDEXT, although its Set-1
@@ -2905,8 +2931,7 @@ fn keyboard_scancode(info: &KBDLLHOOKSTRUCT) -> Option<u16> {
     // Raw Input's documented sample ignores VKey=255; it arrives after the hook and
     // cannot be required to authorize a swallowed remote key.
     // https://github.com/microsoft/win32metadata/blob/main/generation/WinSDK/RecompiledIdlHeaders/um/kbd.h
-    let shift_scan = matches!(info.scanCode & 0xff, 0x2a | 0x36);
-    if shift_scan && (info.scanCode & 0x200 != 0 || info.vkCode == 0xff) {
+    if is_fake_shift(info) {
         return None;
     }
     if info.scanCode == 0 {
@@ -2914,13 +2939,14 @@ fn keyboard_scancode(info: &KBDLLHOOKSTRUCT) -> Option<u16> {
         // SAFETY: read-only virtual-key to scan-code lookup.
         return Some(unsafe { MapVirtualKeyW(info.vkCode, MAPVK_VK_TO_VSC_EX) } as u16);
     }
-    if (info.vkCode == 0x5b && (info.scanCode & 0xff) == 0x5b)
-        || (info.vkCode == 0x5c && (info.scanCode & 0xff) == 0x5c)
-    {
+    if matches!(
+        (info.vkCode, info.scanCode & 0xff),
+        (0x5b, 0x5b) | (0x5c, 0x5c) | (0xa3, 0x1d) | (0xa5, 0x38)
+    ) {
         return Some(0xe000 | (info.scanCode & 0xff) as u16);
     }
     let extended = info.flags.0 & LLKHF_EXTENDED.0 != 0;
-    if extended && shift_scan {
+    if extended && matches!(info.scanCode & 0xff, 0x2a | 0x36) {
         return (info.vkCode == 0xa1 && info.scanCode == 0x36).then_some(0x36);
     }
     Some((info.scanCode & 0xff) as u16 | if extended { 0xe000 } else { 0 })

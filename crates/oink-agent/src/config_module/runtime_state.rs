@@ -2,8 +2,13 @@ use super::*;
 impl Owner {
     pub(crate) fn receive_revocation(&mut self, candidate: State) -> v1::Result<()> {
         self.commit(candidate).map_err(|_| v1::ErrorCode::StateConflict)?;
-        let links = self.sessions.keys().copied().collect::<Vec<_>>();
-        for link in links {
+        let links = self
+            .sessions
+            .iter()
+            .map(|(&id, s)| (id, s.peer_boot.device_id, s.remote))
+            .collect::<Vec<_>>();
+        for (link, peer, remote) in links {
+            self.schedule_revocation_recovery(link, peer, remote);
             self.close(link, Disconnect::MemberRemoved);
         }
         self.fresh_after_revocation()

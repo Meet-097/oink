@@ -292,7 +292,7 @@ fn matches_served_image(
         *sdims == dims
             && match (digest, sd) {
                 (Some(a), Some(b)) => a == *b,
-                _ => true,
+                _ => false,
             }
     })
 }
@@ -355,7 +355,7 @@ fn captured_identity_with_served_images(
             let external = oink_clipboard::dedupe::external(&provider.inventory());
             let fingerprint =
                 (compare && marker.is_none()).then(|| oink_clipboard::dedupe::fingerprint(provider.as_ref(), external));
-            let single_image_file = if compare && marker.is_none() && has_served_images {
+            let single_image_file = if compare && !external && marker.is_none() && has_served_images {
                 fingerprint
                     .as_ref()
                     .and_then(|fp| read_single_image_file(provider.as_ref(), fp))
@@ -460,7 +460,7 @@ impl Task {
             .lock()
             .unwrap()
             .as_ref()
-            .is_some_and(|(_, remote)| !remote.served_images().is_empty());
+            .is_some_and(|(_, remote)| remote.served_images().iter().any(|(digest, _)| digest.is_some()));
         let backend = self.backend.clone();
         let data = self.data_dir.clone();
         let tx = self.tx.clone();

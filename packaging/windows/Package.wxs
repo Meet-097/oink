@@ -95,6 +95,8 @@
           <RegistryValue Id="ArpDisplayVersion" Root="HKLM"
                          Key="Software\Microsoft\Windows\CurrentVersion\Uninstall\[ProductCode]"
                          Name="DisplayVersion" Value="$(var.DisplayVersion)" Type="string" />
+          <RemoveFile Id="RemoveLegacyStartMenuShortcut" Directory="ProgramMenuFolder" Name="Oink.lnk" On="install" />
+          <RemoveFile Id="RemoveLegacyDesktopShortcut" Directory="DesktopFolder" Name="Oink.lnk" On="install" />
         </Component>
         <Component Id="InputService" Guid="*">
           <File Id="ServiceExe" Source="$(var.Payload)/$(var.ServiceExe)" KeyPath="yes" />

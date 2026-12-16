@@ -985,3 +985,61 @@ fn replacement_win_up_without_extended_flag_retires_local_physical_win() {
     assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_GUI.0)), Some(false));
     assert!(!physical_keys().contains(&KeyCode::LEFT_GUI));
 }
+
+#[test]
+fn retire_swallowed_defers_inside_keyboard_callback_and_fences_stale_revision() {
+    let _f = Fixture::new();
+    with_state(|s| {
+        s.handler = Arc::new(|_| Disposition::Swallow);
+    });
+    // Physical LEFT_CTRL DOWN (swallowed -> stored as true in s.keys).
+    assert_eq!(deliver(0xa2, 0x1d, false, false, true), LRESULT(1));
+    assert_eq!(
+        with_state(|s| s.keys.get(&KeyCode::LEFT_CTRL.0).copied()),
+        Some(Some(true))
+    );
+
+    {
+        let _cb = modifier_reconcile::KeyboardCallback::enter();
+        let rev = modifier_reconcile::swallowed_revision();
+        assert!(modifier_reconcile::retire_swallowed(1, rev));
+        // Still present until KeyboardCallback drops.
+        assert_eq!(
+            with_state(|s| s.keys.get(&KeyCode::LEFT_CTRL.0).copied()),
+            Some(Some(true))
+        );
+    }
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_CTRL.0)), Some(false));
+
+    // Re-pressing LEFT_CTRL bumps swallowed_revision; a stale retire with old_rev must be fenced off.
+    assert_eq!(deliver(0xa2, 0x1d, false, false, true), LRESULT(1));
+    let cur_rev = modifier_reconcile::swallowed_revision();
+    let stale_rev = cur_rev.wrapping_sub(1);
+    assert!(modifier_reconcile::retire_swallowed(1, stale_rev));
+    assert_eq!(
+        with_state(|s| s.keys.get(&KeyCode::LEFT_CTRL.0).copied()),
+        Some(Some(true))
+    );
+    assert!(modifier_reconcile::retire_swallowed(1, cur_rev));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_CTRL.0)), Some(false));
+}
+
+#[test]
+fn fake_shift_up_does_not_retire_passed_shift_and_unextended_rctrl_ralt_normalize() {
+    let (_fixture, _r) = local_release_fixture();
+    // Physical LEFT_SHIFT passed locally.
+    assert_eq!(deliver(0xa0, 0x2a, false, false, true), LRESULT(0));
+    assert!(physical_keys().contains(&KeyCode::LEFT_SHIFT));
+    // Synthetic fake-shift prefix (scanCode 0x22a, vkCode 0xa0) must not retire LEFT_SHIFT.
+    assert_eq!(deliver(0xa0, 0x22a, false, true, false), LRESULT(0));
+    assert!(physical_keys().contains(&KeyCode::LEFT_SHIFT));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_SHIFT.0)), Some(true));
+
+    // Unextended VK_RCONTROL / VK_RMENU with base scanCode 0x1d / 0x38 normalize to RIGHT_CTRL / RIGHT_ALT.
+    assert_eq!(deliver(0xa3, 0x1d, false, false, true), LRESULT(0));
+    assert_eq!(deliver(0xa5, 0x38, false, false, true), LRESULT(0));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::RIGHT_CTRL.0)), Some(true));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::RIGHT_ALT.0)), Some(true));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_CTRL.0)), Some(false));
+    assert_eq!(with_state(|s| s.keys.contains_key(&KeyCode::LEFT_ALT.0)), Some(false));
+}

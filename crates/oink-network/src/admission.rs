@@ -365,8 +365,8 @@ pub fn reply_revocation(
 ) -> v1::Result<Option<State>> {
     revocation(current, &reply_state(current, sent, reply, peer, hash)?, local, peer)
 }
-/// Verify signed proof from a removed former member showing that it also removed
-/// `local` under the same anchor (mutual offline removal deadlock escape).
+/// Verify signed proof that an already-known previously-removed former member
+/// (`next_epoch > 1`) also removed `local` under the same anchor (mutual removal recovery).
 pub fn mutual_removal_request(
     current: &State,
     request: &dto::Request,
@@ -374,7 +374,10 @@ pub fn mutual_removal_request(
     peer: DeviceId,
     hash: [u8; 32],
 ) -> v1::Result<bool> {
-    if current.roster().contains(peer) || !current.roster().contains(local) {
+    if current.roster().contains(peer)
+        || !current.roster().contains(local)
+        || current.roster().next_epoch(peer)? <= 1
+    {
         return Ok(false);
     }
     let incoming = if let Some(state) = request.state()? {
@@ -394,6 +397,8 @@ pub fn mutual_removal_request(
     check_statement(&request.admission()?, peer, current.roster().anchor(), &roster, hash)?;
     Ok(roster.contains(peer) && !roster.contains(local) && roster.next_epoch(local)? > 1)
 }
+/// Returns whether `reply` carries a signed roster where an already-known
+/// previously-removed `peer` (whose `next_epoch` exceeds `1`) has in turn removed `local`.
 pub fn mutual_removal_reply(
     current: &State,
     sent: Option<&State>,
@@ -402,7 +407,10 @@ pub fn mutual_removal_reply(
     peer: DeviceId,
     hash: [u8; 32],
 ) -> v1::Result<bool> {
-    if current.roster().contains(peer) || !current.roster().contains(local) {
+    if current.roster().contains(peer)
+        || !current.roster().contains(local)
+        || current.roster().next_epoch(peer)? <= 1
+    {
         return Ok(false);
     }
     let result = reply.state()?;
@@ -414,6 +422,9 @@ pub fn mutual_removal_reply(
                 return Err(v1::ErrorCode::StateConflict.into());
             }
             if let Some(grant) = reply.grant()? {
+                if grant.group()? != grant.state()?.group()? {
+                    return Err(v1::ErrorCode::AuthenticationFailed.into());
+                }
                 grant.state()?
             } else if let Some(roster) = reply.roster()? {
                 let mut raw = sent.wire().raw().clone();
@@ -459,6 +470,9 @@ fn reply_state(
                 return Err(v1::ErrorCode::StateConflict.into());
             }
             if let Some(grant) = reply.grant()? {
+                if grant.group()? != grant.state()?.group()? {
+                    return Err(v1::ErrorCode::AuthenticationFailed.into());
+                }
                 grant.state()?
             } else if let Some(roster) = reply.roster()? {
                 let mut raw = sent.wire().raw().clone();
@@ -781,5 +795,22 @@ mod tests {
             panic!()
         };
         receive_done(&joined, &done, hash).unwrap();
+    }
+
+    #[test]
+    fn never_added_peer_is_not_treated_as_mutual_removal() {
+        let (a, b, _, _) = boots();
+        let solo_a = State::create(&a, "a", "test", 1).unwrap();
+        let b_in_same_root = State::create(&a, "b", "test", 2).unwrap();
+        let hash = [9; 32];
+        let Message::ConfigRequest(req) = request(&b_in_same_root, a.id(), hash, 0).unwrap() else {
+            panic!()
+        };
+        let Message::ConfigReply(rep) = reply(&b_in_same_root, a.id(), hash, 0).unwrap() else {
+            panic!()
+        };
+        assert_eq!(solo_a.roster().next_epoch(b.id()).unwrap(), 1);
+        assert!(!mutual_removal_request(&solo_a, &req, a.id(), b.id(), hash).unwrap());
+        assert!(!mutual_removal_reply(&solo_a, Some(&solo_a), &rep, a.id(), b.id(), hash).unwrap());
     }
 }

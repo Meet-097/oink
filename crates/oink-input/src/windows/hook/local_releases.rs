@@ -73,11 +73,17 @@ pub(super) fn capture(message: u32, info: &KBDLLHOOKSTRUCT) -> Option<Release> {
     if !matches!(message, WM_KEYUP | WM_SYSKEYUP) {
         return None;
     }
-    let resolved = keyboard_scancode(info)
-        .and_then(keymap::scancode_to_hid)
-        .or_else(|| modifier_hid_from_vk(info.vkCode));
+    if super::is_fake_shift(info) {
+        return None;
+    }
+    let resolved = keyboard_scancode(info).and_then(keymap::scancode_to_hid);
     let (code, generation) = LEDGER.with_borrow(|ledger| {
         if let Some(code) = resolved
+            && let Some(generation) = ledger.passed.get(&code).copied()
+        {
+            return Some((code, generation));
+        }
+        if let Some(code) = modifier_hid_from_vk(info.vkCode)
             && let Some(generation) = ledger.passed.get(&code).copied()
         {
             return Some((code, generation));

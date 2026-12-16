@@ -480,6 +480,7 @@ impl Target {
             return medium::restore(binding.medium, &bytes);
         }
         if let Some(prefetch) = &self.image_prefetch
+            && binding.medium != Medium::File
             && f.dwAspect == DVASPECT_CONTENT.0
             && f.lindex == -1
             && is_image_cf(f.cfFormat)

@@ -30,20 +30,25 @@ pub(super) fn source_index(path: &DISPLAYCONFIG_PATH_INFO) -> u32 {
     }
 }
 
+pub(super) fn path_uses_split_indices(path: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> bool {
+    if path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
+        return true;
+    }
+    // SAFETY: both union representations contain the same initialized u32.
+    let src = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
+    // SAFETY: both union representations contain the same initialized u32.
+    let tgt = unsafe { path.targetInfo.Anonymous.modeInfoIdx };
+    (src as usize >= mode_count && ((src >> 16) as usize) < mode_count)
+        || (tgt as usize >= mode_count && ((tgt >> 16) as usize) < mode_count)
+}
+
 pub(super) fn source_index_for(path: &DISPLAYCONFIG_PATH_INFO, mode_count: usize) -> u32 {
     // SAFETY: both union representations contain the same initialized u32.
     let value = unsafe { path.sourceInfo.Anonymous.modeInfoIdx };
-    if path.flags & DISPLAYCONFIG_PATH_SUPPORT_VIRTUAL_MODE != 0 {
+    if path_uses_split_indices(path, mode_count) {
         value >> 16
     } else {
-        let legacy = value as usize;
-        let split = (value >> 16) as usize;
-        // Some Windows builds (e.g. build 26300) return the virtual-aware split layout without setting the flag.
-        if legacy >= mode_count && split < mode_count {
-            split as u32
-        } else {
-            value
-        }
+        value
     }
 }
 
@@ -661,5 +666,29 @@ mod tests {
         )
         .unwrap();
         assert_eq!(snap.sources["disp"], 1);
+    }
+
+    #[test]
+    fn cloned_split_path_uses_target_split_indices_for_source_index() {
+        let path = DISPLAYCONFIG_PATH_INFO {
+            flags: 1,
+            sourceInfo: DISPLAYCONFIG_PATH_SOURCE_INFO {
+                id: 0,
+                Anonymous: DISPLAYCONFIG_PATH_SOURCE_INFO_0 {
+                    // Split layout without VIRTUAL_MODE flag: source index 0, clone group 1 (< mode_count 3).
+                    modeInfoIdx: (0 << 16) | 1,
+                },
+                ..Default::default()
+            },
+            targetInfo: DISPLAYCONFIG_PATH_TARGET_INFO {
+                id: 6,
+                Anonymous: DISPLAYCONFIG_PATH_TARGET_INFO_0 {
+                    modeInfoIdx: (1 << 16) | 2,
+                },
+                ..Default::default()
+            },
+        };
+        assert!(path_uses_split_indices(&path, 3));
+        assert_eq!(source_index_for(&path, 3), 0);
     }
 }

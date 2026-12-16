@@ -60,8 +60,8 @@ fn label(language: UiLanguage, id: &str) -> &'static str {
         "pause" => ["Pause sharing", "暂停共享", "共有を一時停止", "공유 일시 중지"],
         "resume" => ["Resume sharing", "恢复共享", "共有を再開", "공유 재개"],
         "show" => ["Show main window", "显示主界面", "メインウインドウを表示", "주 창 표시"],
-        "about" => ["About Oink", "关于 Oink", "Oink について", "Oink 정보"],
-        "quit" => ["Quit Oink", "退出 Oink", "Oink を終了", "Oink 종료"],
+        "about" => ["About Mink", "关于 Mink", "Mink について", "Mink 정보"],
+        "quit" => ["Quit Mink", "退出 Mink", "Mink を終了", "Mink 종료"],
         _ => ["", "", "", ""],
     };
     text[match language {

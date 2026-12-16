@@ -749,6 +749,11 @@ impl Owner {
                         endpoint.verified = verified;
                     }
                     self.connecting.remove(&id);
+                    if !self.connecting.values().any(|c| c.device == device)
+                        && let Some(dial) = self.dials.get_mut(&device)
+                    {
+                        dial.revocation_recovery = None;
+                    }
                     self.pair_effects(effects);
                 }
                 Err(problem) => {
@@ -770,6 +775,11 @@ impl Owner {
     }
     pub(crate) fn fail_connecting_pair(&mut self, id: PairId, code: dto::PairCode) {
         if let Some(value) = self.connecting.remove(&id) {
+            if !self.connecting.values().any(|c| c.device == value.device)
+                && let Some(dial) = self.dials.get_mut(&value.device)
+            {
+                dial.revocation_recovery = None;
+            }
             let problem = failure(code, dto::PairStage::Connect);
             let view = api::PairView {
                 id: pairing::key(id),

@@ -276,3 +276,50 @@ fn remote_served_image_suppresses_plain_image_and_flattened_png_file_only_when_m
     };
     assert_eq!(remote_served_image_echo(&text_id, &served), None);
 }
+
+#[test]
+fn non_digest_interlaced_served_image_does_not_suppress_same_dimensions() {
+    let digest = [0x42; 32];
+    let dims = (1920, 1080);
+    let digested_served = vec![(Some(digest), dims)];
+    let undigested_served = vec![(None, dims)];
+
+    let digested_image = CapturedIdentity {
+        fingerprint: Some(Fingerprint {
+            entries: vec![dedupe::Entry {
+                digest: Some(digest),
+                dimensions: Some(dims),
+                ..dedupe::Entry::new(0, dedupe::DigestClass::Image)
+            }],
+        }),
+        external: false,
+        marker: None,
+        single_image_file: None,
+    };
+    let undigested_image = CapturedIdentity {
+        fingerprint: Some(Fingerprint {
+            entries: vec![dedupe::Entry {
+                digest: None,
+                dimensions: Some(dims),
+                ..dedupe::Entry::new(0, dedupe::DigestClass::Image)
+            }],
+        }),
+        external: false,
+        marker: None,
+        single_image_file: None,
+    };
+    let undigested_file = CapturedIdentity {
+        fingerprint: Some(Fingerprint {
+            entries: vec![dedupe::Entry::new(0, dedupe::DigestClass::File)],
+        }),
+        external: false,
+        marker: None,
+        single_image_file: Some((None, dims)),
+    };
+
+    assert_eq!(remote_served_image_echo(&undigested_image, &digested_served), None);
+    assert_eq!(remote_served_image_echo(&undigested_image, &undigested_served), None);
+    assert_eq!(remote_served_image_echo(&digested_image, &undigested_served), None);
+    assert_eq!(remote_served_image_echo(&undigested_file, &digested_served), None);
+    assert_eq!(remote_served_image_echo(&undigested_file, &undigested_served), None);
+}

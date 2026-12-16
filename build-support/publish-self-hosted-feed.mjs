@@ -165,25 +165,39 @@ function main() {
     }
 
     const assetName = releaseMeta.artifacts?.[0]?.name || path.basename(args.msi);
+    const expectedSha = releaseMeta.artifacts?.[0]?.sha256;
+    if (expectedSha && String(expectedSha).toLowerCase() !== msiSha256.toLowerCase()) {
+      throw new Error(`MSI SHA-256 mismatch against release.json: got ${msiSha256}, expected ${expectedSha}`);
+    }
     const build = Number(releaseMeta.build);
     const version = String(releaseMeta.version);
+    const channel = version.includes('-') ? 'beta' : 'stable';
     const minWinBuild = Number(releaseMeta.minimumWindowsBuild || 17763);
     const protocolBaseline = Number(releaseMeta.protocol_baseline || 1);
     const sourceTreeSha256 = String(releaseMeta.source_tree_sha256);
+
+    let notes = {
+      en: `Mink ${version} (build ${build}) custom Windows release with stability fixes.`,
+      'zh-Hans': `Mink ${version}（build ${build}）自维护 Windows 修复版。`,
+    };
+    const updateNotesPath = path.join(ROOT, '.github', 'update-notes.json');
+    if (fs.existsSync(updateNotesPath)) {
+      const parsed = JSON.parse(fs.readFileSync(updateNotesPath, 'utf8'));
+      if (parsed?.notes && typeof parsed.notes === 'object' && Object.keys(parsed.notes).length > 0) {
+        notes = parsed.notes;
+      }
+    }
 
     const newRelease = {
       build,
       version,
       tag: args.tag,
-      channel: 'stable',
+      channel,
       sourceTreeSha256,
       minimumOs: `10.0.${minWinBuild}`,
       protocolBaseline,
       minimumUpdaterSchema: 1,
-      notes: {
-        en: `Mink ${version} (build ${build}) custom Windows release with stability fixes.`,
-        'zh-Hans': `Mink ${version}（build ${build}）自维护 Windows 修复版。`,
-      },
+      notes,
       package: {
         url: `https://github.com/${args.repo}/releases/download/${args.tag}/${assetName}`,
         length: msiBytes.length,
@@ -263,8 +277,8 @@ function main() {
   const repoSlug = trust.repository || args.repo || 'Meet-097/oink';
   const html = `<!doctype html>
 <meta charset="utf-8">
-<title>Oink Update Feed (${repoSlug})</title>
-<h1>Oink Self-Hosted Windows Update Feed</h1>
+<title>Mink Update Feed (${repoSlug})</title>
+<h1>Mink Self-Hosted Windows Update Feed</h1>
 <p>Repository: <a href="https://github.com/${repoSlug}">${repoSlug}</a></p>
 <p>Latest stable build: <strong>v${latest.version} (${latest.build})</strong></p>
 <ul>

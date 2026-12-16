@@ -1564,3 +1564,59 @@ async fn remote_desktop_freezes_console_displays_and_first_install_has_no_displa
     }
     stop(&nodes).await;
 }
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn one_sided_offline_removal_and_asymmetric_mutual_removal_allow_repairing() {
+    // 1. One-sided offline removal: remover opens pairing, victim receives revocation and re-pairs.
+    let mut nodes = start(same_group(2)).await;
+    assert!(until(|| ready(&nodes)).await);
+    let old = nodes[0].group.applied().group;
+    nodes[1].group.stop().await;
+    nodes[1].links.stop().await;
+    nodes[0].group.remove_member(nodes[1].identity.id()).unwrap();
+    restart(&mut nodes[1]).await;
+    let pair = request(&nodes[0], &nodes[1], [98; 16]).await;
+    let code = accept(&nodes[0], &nodes[1], &pair).await;
+    submit(&nodes[1], &pair, 1, code);
+    complete(&nodes[0], &nodes[1], &pair).await;
+    assert!(until(|| ready(&nodes)).await);
+    assert_eq!(nodes[0].group.applied().group, old);
+    stop(&nodes).await;
+
+    // 2. Asymmetric mutual removal in a 3-device group: remaining 2-device group stays intact
+    // while solo mutually-removed member rotates away and re-pairs via PAKE.
+    let mut nodes = start(same_group(3)).await;
+    assert!(until(|| ready(&nodes)).await);
+    let old = nodes[0].group.applied().group;
+    nodes[2].group.stop().await;
+    nodes[2].links.stop().await;
+    nodes[0].group.remove_member(nodes[2].identity.id()).unwrap();
+    assert!(until(|| nodes[1].group.members().members.len() == 2).await);
+    nodes[0].group.stop().await;
+    nodes[0].links.stop().await;
+    nodes[1].group.stop().await;
+    nodes[1].links.stop().await;
+
+    restart(&mut nodes[2]).await;
+    nodes[2].group.remove_member(nodes[0].identity.id()).unwrap();
+    nodes[2].group.remove_member(nodes[1].identity.id()).unwrap();
+    restart(&mut nodes[0]).await;
+    restart(&mut nodes[1]).await;
+
+    let pair = request(&nodes[0], &nodes[2], [97; 16]).await;
+    assert_eq!(
+        nodes[0].group.applied().group,
+        old,
+        "2-member side must keep its existing group"
+    );
+    assert_ne!(
+        nodes[2].group.applied().group,
+        old,
+        "solo mutually-removed member must rotate away from the old anchor"
+    );
+    let code = accept(&nodes[0], &nodes[2], &pair).await;
+    submit(&nodes[2], &pair, 1, code);
+    complete(&nodes[0], &nodes[2], &pair).await;
+    assert!(until(|| ready(&nodes)).await);
+    stop(&nodes).await;
+}

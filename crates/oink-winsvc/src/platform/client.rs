@@ -331,13 +331,7 @@ fn connect() -> io::Result<Connection> {
                     attempt += 1;
                     // SAFETY: fixed NUL-terminated local pipe name and bounded timeout.
                     if unsafe { WaitNamedPipeW(target_pipe.as_ptr(), 200) } == 0 {
-                        let wait_err = io::Error::last_os_error();
-                        let inner = if wait_err.raw_os_error() == Some(ERROR_FILE_NOT_FOUND as i32) {
-                            wait_err
-                        } else {
-                            e
-                        };
-                        let error = context(&format!("CreateFileW(input pipe target={id})"), inner);
+                        let error = context(&format!("CreateFileW(input pipe target={id})"), e);
                         return Err(if routed { non_absence(error) } else { error });
                     }
                 }
@@ -363,7 +357,7 @@ fn connect() -> io::Result<Connection> {
         response: Box::new([0; REPLY_SIZE]),
         writer: pipe_io::OwnedOperation::new(pipe.clone())?,
         frame: Box::new([0; FRAME_SIZE]),
-        outgoing: crossbeam_queue::ArrayQueue::new(3),
+        outgoing: crossbeam_queue::ArrayQueue::new(5),
         sending: None,
         _pipe: pipe,
         _peer: peer,
@@ -440,7 +434,7 @@ pub(super) fn private_pipe_client(pipe: Handle) -> io::Result<Client> {
         response: Box::new([0; REPLY_SIZE]),
         writer: pipe_io::OwnedOperation::new(pipe.clone())?,
         frame: Box::new([0; FRAME_SIZE]),
-        outgoing: crossbeam_queue::ArrayQueue::new(3),
+        outgoing: crossbeam_queue::ArrayQueue::new(5),
         sending: None,
         _pipe: pipe,
         // SAFETY: our own process, SYNCHRONIZE only, non-inherited test pin.

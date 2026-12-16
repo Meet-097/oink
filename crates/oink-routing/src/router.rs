@@ -4207,11 +4207,14 @@ impl Router {
                             continue;
                         }
                         if !carry_swallowed_to_local {
-                            retired_swallowed_mask |= 1 << (code.usage() - 0xe0);
                             if self.is_lock_escape_modifier(code) && self.lock_escape_keys.contains(&code) {
                                 // Preserve active lock_escape key hold while crossing without
                                 // keeping the departed remote pressed or injecting locally.
+                                self.keys.insert(code, vec![Target::Dropped]);
                                 continue;
+                            }
+                            if self.cfg.os == Os::Windows {
+                                retired_swallowed_mask |= 1 << (code.usage() - 0xe0);
                             }
                             self.physical_keys.remove(&code);
                             self.lock_escape_keys.remove(&code);

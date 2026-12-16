@@ -1520,8 +1520,9 @@ fn fresh_connection_supersedes_silent_selected_link_before_heartbeat_timeout() {
         e,
         Effect::Control {
             connection,
+            message,
             ..
-        } if *connection == conn_fresh
+        } if *connection == conn_fresh && matches!(message.as_ref(), LinkMsg::ConnectionReject { .. })
     )));
     assert!(r.nodes[0].effects.iter().any(|e| matches!(e, Effect::CloseConnection(c) if *c == old_conn)));
     assert!(!r.nodes[0].selected_connection_id(old_conn));

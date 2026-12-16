@@ -675,8 +675,8 @@ mod tests {
             sourceInfo: DISPLAYCONFIG_PATH_SOURCE_INFO {
                 id: 0,
                 Anonymous: DISPLAYCONFIG_PATH_SOURCE_INFO_0 {
-                    // Split layout without VIRTUAL_MODE flag: source index 0, clone group 1 (< mode_count 3).
-                    modeInfoIdx: (0 << 16) | 1,
+                    // Split layout without VIRTUAL_MODE flag: source index 0 (high 16 bits), clone group 1 (< mode_count 3).
+                    modeInfoIdx: 1,
                 },
                 ..Default::default()
             },

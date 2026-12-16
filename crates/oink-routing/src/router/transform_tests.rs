@@ -1069,7 +1069,7 @@ fn forwarded_replacement_local_up_also_retires_the_local_physical_observation() 
 #[test]
 fn retarget_modifiers_retires_swallowed_modifiers_only_on_windows() {
     use std::sync::atomic::{AtomicU8, Ordering};
-    let mut source = router(Os::Mac);
+    let mut source = router(Os::MacOS);
     source.test_connect(SOURCE, 0);
     let retired = Arc::new(AtomicU8::new(0));
     let retired_cb = retired.clone();
@@ -1086,6 +1086,7 @@ fn retarget_modifiers_retires_swallowed_modifiers_only_on_windows() {
 
 #[test]
 fn retarget_modifiers_preserves_held_lock_escape_modifier_without_retiring_swallowed() {
+    use crate::hotkey::{Chord, Mods};
     use std::sync::atomic::{AtomicU8, Ordering};
     const PEER_B: DeviceId = DeviceId([3; 32]);
     let mut source = router(Os::Windows);

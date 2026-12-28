@@ -359,6 +359,9 @@ impl Encoder {
     pub fn active(&self) -> bool {
         self.shared.active.load(Ordering::Acquire) && self.shared.error.load(Ordering::Acquire) == 0
     }
+    pub fn is_sleeping(&self) -> bool {
+        self.shared.asleep.load(Ordering::Acquire)
+    }
     pub fn observe_work(&self, gap: Option<Duration>, work: Duration) {
         self.shared.metrics.observe(gap, work);
     }
@@ -1323,5 +1326,13 @@ mod reconfigure_tests {
         assert!(output.reconfigured());
         assert!(encoder.active());
         assert!(output.shared.retired.len() <= 2);
+    }
+
+    #[test]
+    fn encoder_reports_sleeping_after_silence_timeout() {
+        let (mut encoder, _output) = channel(dsp::Config::low_latency_pcm(), 100, false).unwrap();
+        assert!(!encoder.is_sleeping());
+        encoder.tick(Instant::now() + SILENCE_TIMEOUT + Duration::from_millis(1));
+        assert!(encoder.is_sleeping());
     }
 }

@@ -91,6 +91,9 @@ mod platform {
     use super::*;
     use windows::Media::Control::GlobalSystemMediaTransportControlsSessionManager as Manager;
     use windows::Win32::System::WinRT::{RO_INIT_MULTITHREADED, RoInitialize, RoUninitialize};
+    pub(super) fn is_no_current_session(code: windows::core::HRESULT) -> bool {
+        code.is_ok()
+    }
     pub(super) fn pause(deadline: Instant) -> Result<(), String> {
         // SAFETY: a fresh dedicated thread owns this WinRT apartment.
         unsafe { RoInitialize(RO_INIT_MULTITHREADED) }.map_err(|e| e.to_string())?;
@@ -105,7 +108,13 @@ mod platform {
         let manager = Manager::RequestAsync()
             .and_then(|op| op.join())
             .map_err(|e| e.to_string())?;
-        let session = manager.GetCurrentSession().map_err(|e| e.to_string())?;
+        let session = match manager.GetCurrentSession() {
+            Ok(session) => session,
+            // WinRT returns S_OK (0x00000000) with a null object when no media
+            // session is active; windows-rs maps that to Err(S_OK).
+            Err(error) if is_no_current_session(error.code()) => return Ok(()),
+            Err(error) => return Err(error.to_string()),
+        };
         if Instant::now() >= deadline {
             return Err("pause expired before dispatch".into());
         }
@@ -228,5 +237,13 @@ mod tests {
         let busy = Arc::new(AtomicBool::new(false));
         pause_bounded(busy.clone(), |_| Err("unavailable".into()));
         assert!(!busy.load(Ordering::Acquire));
+    }
+
+    #[cfg(windows)]
+    #[test]
+    fn s_ok_null_session_is_treated_as_no_active_media() {
+        assert!(platform::is_no_current_session(windows::core::HRESULT(0)));
+        assert!(!platform::is_no_current_session(windows::core::HRESULT(0x8000_4005_u32 as i32)));
+        assert!(!platform::is_no_current_session(windows::core::HRESULT(0x8007_0005_u32 as i32)));
     }
 }

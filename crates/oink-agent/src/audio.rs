@@ -78,11 +78,11 @@ trait CaptureStream {
 }
 impl CaptureStream for Capture {
     fn omitted_silent_frames(&self) -> u64 {
-        #[cfg(target_os = "macos")]
+        #[cfg(any(windows, target_os = "macos"))]
         {
             Capture::omitted_silent_frames(self)
         }
-        #[cfg(not(target_os = "macos"))]
+        #[cfg(not(any(windows, target_os = "macos")))]
         {
             0
         }

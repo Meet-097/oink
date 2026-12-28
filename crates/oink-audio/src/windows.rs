@@ -20,7 +20,7 @@ use std::path::{Path, PathBuf};
 
 use std::sync::{
     Arc, Mutex,
-    atomic::{AtomicBool, Ordering},
+    atomic::{AtomicBool, AtomicU64, Ordering},
     mpsc::{self, SyncSender},
 };
 use std::thread::{self, JoinHandle};
@@ -54,10 +54,17 @@ pub struct Capture {
     cleanup_error: Arc<Mutex<Option<String>>>,
     worker: Option<JoinHandle<()>>,
     muted_owned: Arc<AtomicBool>,
+    omitted_silent_frames: Arc<AtomicU64>,
     info: CaptureInfo,
 }
 
 impl Capture {
+    /// Idle-silence health progress on Windows WASAPI loopback.
+    /// Windows loopback emits no packets while no render stream is active;
+    /// successful zero-packet polls prove the live capture client is healthy.
+    pub fn omitted_silent_frames(&self) -> u64 {
+        self.omitted_silent_frames.load(Ordering::Acquire)
+    }
     pub fn default_output_changed(&self) -> bool {
         self.endpoint_changes.default.load(Ordering::Acquire)
     }
@@ -100,6 +107,8 @@ impl Capture {
         let worker_cleanup_error = cleanup_error.clone();
         let muted_owned = Arc::new(AtomicBool::new(false));
         let worker_muted = Arc::clone(&muted_owned);
+        let omitted_silent_frames = Arc::new(AtomicU64::new(0));
+        let worker_omitted = Arc::clone(&omitted_silent_frames);
         let (ready_tx, ready_rx) = mpsc::sync_channel(1);
         let worker = thread::Builder::new()
             .name("oink-wasapi-capture".into())
@@ -114,6 +123,7 @@ impl Capture {
                         stop: &worker_stop,
                         changes: &worker_changes,
                         cleanup_error: &worker_cleanup_error,
+                        omitted_silent_frames: &worker_omitted,
                     },
                 );
 
@@ -158,6 +168,7 @@ impl Capture {
             cleanup_error,
             worker: Some(worker),
             muted_owned,
+            omitted_silent_frames,
             info: CaptureInfo::default(),
         };
         match ready_rx.recv() {
@@ -260,6 +271,7 @@ struct WorkerSignals<'a> {
     stop: &'a AtomicBool,
     changes: &'a Arc<source_devices::Changes>,
     cleanup_error: &'a Mutex<Option<String>>,
+    omitted_silent_frames: &'a Arc<AtomicU64>,
 }
 fn capture_worker(
     encoder: Box<crate::source::Encoder>,
@@ -273,6 +285,7 @@ fn capture_worker(
         stop,
         changes,
         cleanup_error,
+        omitted_silent_frames,
     } = signals;
     let _com = ComApartment::initialize()?;
     // SAFETY: all interfaces are created, used, and released on this initialized
@@ -348,7 +361,13 @@ fn capture_worker(
         if let Some(dir) = recovery_dir {
             mute_lease = Some(MuteLease::start(device, dir, muted_owned)?);
         }
-        let mut realtime = RealtimeCapture::start(&opened, clock, buffer_duration, encoder)?;
+        let mut realtime = RealtimeCapture::start(
+            &opened,
+            clock,
+            buffer_duration,
+            encoder,
+            Arc::clone(omitted_silent_frames),
+        )?;
         if ready.send(Ok(opened.info.clone())).is_err() {
             return Ok(false);
         }
@@ -365,7 +384,7 @@ fn capture_worker(
                 if realtime.finished() {
                     return Err(format!("WASAPI realtime capture stopped: {}", realtime.error()));
                 }
-                thread::sleep(Duration::from_millis(2));
+                thread::sleep(Duration::from_millis(10));
             }
             Ok(false)
         })();
@@ -413,17 +432,22 @@ struct RealtimeCaptureData {
     buffer_duration: Duration,
     expected_position: Option<u64>,
     scratch: Vec<f32>,
+    omitted_silent_frames: Arc<AtomicU64>,
+}
+fn wait_timeout_ms(sleeping: bool) -> u32 {
+    if sleeping { 20 } else { 2 }
 }
 // SAFETY: interface is created in the process MTA and moved to another MTA
 // thread. Only that thread calls GetBuffer/ReleaseBuffer. The parent retains
 // the initialized client/event and joins this child before Stop or COM release.
 unsafe impl Send for RealtimeCaptureData {}
 impl RealtimeCaptureData {
-    fn wait(&self) -> Result<(), i32> {
+    fn wait(&self, sleeping: bool) -> Result<(), i32> {
+        let timeout_ms = wait_timeout_ms(sleeping);
         match self.event {
             Some(event) => {
                 // SAFETY: parent owns live event until after child join.
-                let status = unsafe { WaitForSingleObject(HANDLE(event as *mut _), 2) };
+                let status = unsafe { WaitForSingleObject(HANDLE(event as *mut _), timeout_ms) };
                 if status == WAIT_OBJECT_0 || status == WAIT_TIMEOUT {
                     Ok(())
                 } else {
@@ -431,13 +455,14 @@ impl RealtimeCaptureData {
                 }
             }
             None => {
-                thread::sleep(Duration::from_millis(2));
+                thread::sleep(Duration::from_millis(u64::from(timeout_ms)));
                 Ok(())
             }
         }
     }
     fn work(&mut self, encoder: &mut crate::source::Encoder) -> Result<(), i32> {
         use windows::core::Interface;
+        let mut delivered_samples = false;
         for _ in 0..8 {
             let mut pending = 0;
             // Use raw HRESULTs on this path: windows::Error can fetch/allocate
@@ -525,7 +550,11 @@ impl RealtimeCaptureData {
             if position.is_none() {
                 converted.source_frame_position = None;
             }
+            delivered_samples = true;
             encoder.supply(&self.output[..count], converted);
+        }
+        if !delivered_samples {
+            self.omitted_silent_frames.fetch_add(1, Ordering::Release);
         }
         Ok(())
     }
@@ -548,6 +577,7 @@ impl RealtimeCapture {
         clock: Option<QpcClock>,
         buffer_duration: Duration,
         mut encoder: Box<crate::source::Encoder>,
+        omitted_silent_frames: Arc<AtomicU64>,
     ) -> Result<Self, String> {
         let target_rate = encoder.config().sample_rate;
         if encoder.config().codec == crate::dsp::Codec::Pcm24 && opened.info.sample_rate != target_rate {
@@ -569,6 +599,7 @@ impl RealtimeCapture {
             buffer_duration,
             expected_position: None,
             scratch: vec![0.0; opened.max_frames as usize * 2],
+            omitted_silent_frames,
         };
         let event = data.event;
         let mut schedule = crate::realtime::Schedule::device(0, 0)?;
@@ -594,7 +625,7 @@ impl RealtimeCapture {
                         Ok(guard) => {
                             status[0].store(1, Ordering::Release);
                             while !stopping.load(Ordering::Acquire) && encoder.active() {
-                                if let Err(error) = data.wait() {
+                                if let Err(error) = data.wait(encoder.is_sleeping()) {
                                     status[1].store(error, Ordering::Release);
                                     break;
                                 }
@@ -1120,10 +1151,38 @@ mod tests {
             cleanup_error: Arc::default(),
             worker: Some(worker),
             muted_owned: Arc::new(AtomicBool::new(false)),
+            omitted_silent_frames: Arc::new(AtomicU64::new(0)),
             info: Default::default(),
         };
         assert!(capture.local_controls_changed());
         assert!(capture.error().is_none());
+    }
+
+    #[test]
+    fn wait_timeout_relaxes_while_sleeping_and_stays_fast_when_awake() {
+        assert_eq!(wait_timeout_ms(false), 2);
+        assert_eq!(wait_timeout_ms(true), 20);
+    }
+
+    #[test]
+    fn omitted_silent_frames_exposes_shared_progress() {
+        let omitted = Arc::new(AtomicU64::new(0));
+        let capture = Capture {
+            stop: Arc::new(AtomicBool::new(false)),
+            error: Arc::new(Mutex::new(None)),
+            local_controls_changed: Arc::new(AtomicBool::new(false)),
+            endpoint_changes: Arc::default(),
+            finished: Arc::new(AtomicBool::new(false)),
+            restart: Arc::default(),
+            cleanup_error: Arc::default(),
+            worker: None,
+            muted_owned: Arc::new(AtomicBool::new(false)),
+            omitted_silent_frames: Arc::clone(&omitted),
+            info: Default::default(),
+        };
+        assert_eq!(capture.omitted_silent_frames(), 0);
+        omitted.fetch_add(1, Ordering::Release);
+        assert_eq!(capture.omitted_silent_frames(), 1);
     }
 
     #[test]

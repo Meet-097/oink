@@ -1,0 +1,106 @@
+name: Publish Local Release Feed
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'GitHub Release tag containing Mink-*.msi, release.json, and SHA256SUMS (e.g. v0.4.1-b401002)'
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: self-hosted-feed-publish
+  cancel-in-progress: false
+
+jobs:
+  publish-feed:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@fbc6f3992d24b796d5a048ff273f7fcc4a7b6c09 # v5
+      - uses: actions/setup-node@a0853c24544627f65ddf259abe73b1d18a591444 # v5
+        with:
+          node-version: '24.14.1'
+      - name: Download release assets and verify hashes
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          $tag = $env:RELEASE_TAG.Trim()
+          if ($tag -notmatch '^v[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.-]+)?-b[0-9]+$') {
+            throw "Invalid release tag format: $tag"
+          }
+          $dist = Join-Path $env:RUNNER_TEMP 'local-release'
+          if (Test-Path $dist) { Remove-Item -Path $dist -Recurse -Force }
+          New-Item -ItemType Directory -Path $dist -Force | Out-Null
+
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $dist --pattern 'release.json' --pattern 'SHA256SUMS' --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release download metadata failed ($LASTEXITCODE)" }
+
+          $relPath = Join-Path $dist 'release.json'
+          $shaPath = Join-Path $dist 'SHA256SUMS'
+          $rel = Get-Content -Path $relPath -Raw | ConvertFrom-Json
+          $assetName = [string]$rel.artifacts[0].name
+          if ([string]::IsNullOrWhiteSpace($assetName) -or $assetName -notmatch '^[A-Za-z0-9._-]+\.msi$') {
+            throw "Invalid artifact name in release.json: $assetName"
+          }
+
+          gh release download $tag --repo $env:GITHUB_REPOSITORY --dir $dist --pattern $assetName --clobber
+          if ($LASTEXITCODE -ne 0) { throw "gh release download MSI failed ($LASTEXITCODE)" }
+
+          $msiPath = Join-Path $dist $assetName
+          $fs = [System.IO.File]::OpenRead($msiPath)
+          try {
+            $hdr = New-Object byte[] 8
+            $read = $fs.Read($hdr, 0, 8)
+          } finally {
+            $fs.Dispose()
+          }
+          $hexHdr = ($hdr[0..($read - 1)] | ForEach-Object { $_.ToString('X2') }) -join ' '
+          if ($hexHdr -ne 'D0 CF 11 E0 A1 B1 1A E1') {
+            throw "Invalid MSI OLE header: $hexHdr"
+          }
+
+          $msiHash = (Get-FileHash -Algorithm SHA256 -Path $msiPath).Hash.ToLowerInvariant()
+          $expectedRelHash = ([string]$rel.artifacts[0].sha256).ToLowerInvariant()
+          $sumsText = (Get-Content -Path $shaPath -Raw).ToLowerInvariant()
+          if ($msiHash -ne $expectedRelHash) {
+            throw "MSI SHA-256 ($msiHash) does not match release.json ($expectedRelHash)"
+          }
+          if (-not $sumsText.Contains($msiHash)) {
+            throw "MSI SHA-256 ($msiHash) does not match SHA256SUMS"
+          }
+          Write-Host "Verified $assetName ($((Get-Item $msiPath).Length) bytes) SHA256=$msiHash build=$($rel.build)"
+          Add-Content -Path $env:GITHUB_ENV -Value "LOCAL_RELEASE_MSI=$msiPath"
+          Add-Content -Path $env:GITHUB_ENV -Value "LOCAL_RELEASE_JSON=$relPath"
+      - name: Sign and publish Windows update feed to gh-pages
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+          WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01: ${{ secrets.WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 }}
+        shell: pwsh
+        run: |
+          $ErrorActionPreference = 'Stop'
+          if ([string]::IsNullOrWhiteSpace($env:WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01)) {
+            throw 'WINDOWS_UPDATE_ED25519_PEM_WIN_2026_01 secret is not set'
+          }
+          $tag = $env:RELEASE_TAG.Trim()
+          $siteDir = Join-Path $env:RUNNER_TEMP 'gh-pages'
+          if (Test-Path $siteDir) { Remove-Item -Path $siteDir -Recurse -Force }
+          $repoUrl = "https://x-access-token:$($env:GH_TOKEN)@github.com/$($env:GITHUB_REPOSITORY).git"
+          git clone --branch gh-pages --single-branch $repoUrl $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "git clone gh-pages failed ($LASTEXITCODE)" }
+          node build-support/publish-self-hosted-feed.mjs --release-json $env:LOCAL_RELEASE_JSON --msi $env:LOCAL_RELEASE_MSI --tag $tag --repo $env:GITHUB_REPOSITORY --site-dir $siteDir
+          if ($LASTEXITCODE -ne 0) { throw "publish-self-hosted-feed.mjs failed ($LASTEXITCODE)" }
+          git -C $siteDir config user.name 'github-actions[bot]'
+          git -C $siteDir config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git -C $siteDir add -A
+          git -C $siteDir commit -m "chore(feed): publish $tag windows feed"
+          if ($LASTEXITCODE -ne 0) { throw "git commit gh-pages failed ($LASTEXITCODE)" }
+          git -C $siteDir push origin gh-pages
+          if ($LASTEXITCODE -ne 0) { throw "git push gh-pages failed ($LASTEXITCODE)" }
